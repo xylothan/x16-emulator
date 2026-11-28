@@ -3008,6 +3008,7 @@ emulator_step_during_move(void)
 		vera_spi_step(MHZ, clocks);
 		if (has_serial) {
 			serial_step(clocks);
+			via1_pb6_update();
 		}
 		if (has_via2) {
 			via2_step(clocks);
@@ -3258,6 +3259,7 @@ emulator_loop(void *param)
 		vera_spi_step(MHZ, clocks);
 		if (has_serial) {
 			serial_step(clocks);
+			via1_pb6_update();
 		}
 		if (has_via2) {
 			via2_step(clocks);

@@ -6,7 +6,7 @@
 // ORACLE: C -- WDC W65C22S datasheet, pages 17-19, quoted inline. Fetch it
 // with `python tests/refs/fetch_refs.py`.
 //
-// NOT COVERED: PB7 output (ACR bit 7), PB6 pulse counting: nothing reads them.
+// NOT COVERED: PB7 output (ACR bit 7). PB6 pulse timing: via_accuracy.
 
 #include "support/harness.h"
 
@@ -14,6 +14,7 @@
 
 #include <stdint.h>
 
+#define VIA_ORB   0
 #define VIA_T1C_L 4
 #define VIA_T1C_H 5
 #define VIA_T1L_L 6
@@ -220,7 +221,7 @@ test_t1_and_t2_cycle_by_cycle(void)
 }
 
 // p19: "A single control bit within ACR5 is used to select between these two
-//       modes." Nothing drives PB6 on VIA 2, so T2 does not count in pulse mode.
+//       modes." With PB6 held, T2 does not count in pulse mode.
 static void
 test_acr_bit_5_takes_t2_off_the_clock(void)
 {
@@ -243,6 +244,86 @@ test_acr_bit_5_takes_t2_off_the_clock(void)
 	check_eq(ifr() & IFR_T2, IFR_T2, "while on the clock the same count times out");
 }
 
+// p20, 2.10: "When the T2 counter reaches a count of zero, IFR5 is set and the
+//       counter continues to decrement with each pulse on PB6. To enable IFR5
+//       for subsequent countdowns, it is necessary to reload high order T2
+//       counter."
+static void
+test_pulse_count_flags_once_per_load(void)
+{
+	via2_init();
+	via2_drive(VIA_PIN_PB, 0xff);
+	via2_write(VIA_ACR, ACR_T2_PULSE);
+	via2_write(VIA_T2C_L, 0x01);
+	via2_write(VIA_T2C_H, 0x00);
+	via2_step(1);
+
+	via2_drive(VIA_PIN_PB, 0xbf);
+	via2_step(1);
+	via2_drive(VIA_PIN_PB, 0xff);
+	via2_step(1);
+	check_eq(ifr() & IFR_T2, IFR_T2, "the count reaches 0");
+
+	via2_write(VIA_IFR, IFR_T2);
+	for (unsigned i = 0; i < 0x10000; i++) {
+		via2_drive(VIA_PIN_PB, 0xbf);
+		via2_step(1);
+		via2_drive(VIA_PIN_PB, 0xff);
+		via2_step(1);
+	}
+	check_eq(t2_count(), 0u, "and reaches it again 65536 pulses later");
+	check_eq(ifr() & IFR_T2, 0, "with no flag until T2C-H is written");
+}
+
+extern bool via_fixture_iec_clk;
+
+// VIA 1's PB6 is the IEC bus CLK line.
+static void
+test_via1_counts_the_iec_clk_line(void)
+{
+	via_fixture_iec_clk = true;
+	via1_init();
+	via1_pb6_update();
+	via1_write(VIA_ACR, ACR_T2_PULSE);
+	via1_write(VIA_T2C_L, 0x02);
+	via1_write(VIA_T2C_H, 0x00);
+	via1_step(1);
+
+	// Pulled low through PB4.
+	via_fixture_iec_clk = false;
+	via1_write(VIA_ORB, 0x10);
+	via1_step(1);
+	check_eq(via1_read(VIA_T2C_L, true), 1, "a fall seen as VIA 1 writes PB counts");
+
+	// Released by a device between instructions.
+	via_fixture_iec_clk = true;
+	via1_pb6_update();
+	via_fixture_iec_clk = false;
+	via1_pb6_update();
+	via1_step(2);
+	check_eq(via1_read(VIA_T2C_L, true), 0, "and one a device makes");
+	check_eq(via1_read(VIA_IFR, true) & IFR_T2, IFR_T2, "with the flag");
+	via_fixture_iec_clk = true;
+}
+
+// via_t2_pulse_ifr.vec (m6522.vhd): a PB6 fall that takes T2 to 0 sets the
+// flag as the next cycle ends, inside one step as across two.
+static void
+test_pulse_flag_inside_one_step(void)
+{
+	via2_init();
+	via2_drive(VIA_PIN_PB, 0xff);
+	via2_write(VIA_ACR, ACR_T2_PULSE);
+	via2_write(VIA_T2C_L, 0x01);
+	via2_write(VIA_T2C_H, 0x00);
+	via2_step(1);
+
+	via2_drive(VIA_PIN_PB, 0xbf);
+	via2_step(2);
+	check_eq(t2_count(), 0u, "the fall counts");
+	check_eq(ifr() & IFR_T2, IFR_T2, "the flag sets as the next cycle ends");
+}
+
 int
 main(void)
 {
@@ -253,5 +334,8 @@ main(void)
 	test_loading_the_latches_does_not_disturb_a_count_in_progress();
 	test_t2_loads_counts_and_fires_once();
 	test_acr_bit_5_takes_t2_off_the_clock();
+	test_pulse_count_flags_once_per_load();
+	test_via1_counts_the_iec_clk_line();
+	test_pulse_flag_inside_one_step();
 	return x16_test_summary("via_timers");
 }

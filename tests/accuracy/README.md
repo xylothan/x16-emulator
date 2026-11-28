@@ -76,8 +76,8 @@ Run with `ym_accuracy ym2151/nuked-opm`.
 model that passes VICE's VIA tests. Each file names its commit. The model
 matches W65C22S datasheet Figures 2-3 and 2-4 for both timers, and the W65C22
 datasheet (WDC) Table 2-5 and Figures 4-3 to 4-7 for the control pins, input
-latching and handshakes, and 2.11 to 2.13 with Figures 2-6 to 2-12 for the
-shift register; where they disagree, the datasheet wins and the case is left
+latching and handshakes, 2.10 for T2 counting PB6 pulses, and 2.11 to 2.13
+with Figures 2-6 to 2-12 for the shift register; where they disagree, the datasheet wins and the case is left
 out (see below).
 
 - T counts PHI2 cycles from the first access.
@@ -155,7 +155,11 @@ does, and checks:
 - A T1C-H write in the cycle T1 reads 0: m6522.vhd sets no flag for the new
   count, where the datasheet has "reloading the counter will always
   reinitialize the time out period"
-- VIA PB6 pulse counting
+- A VIA ACR write that changes bit 5 in a cycle PB6 does not fall:
+  m6522.vhd counts that cycle under the old mode or the new depending on the
+  testbench's previous cycle
+- VIA PB6 falls the VIA drives itself, and when VIA 1 sees the IEC CLK line
+  move: the emulated bus moves it between instructions
 - VIA CB2 from an SR or ACR write until CB1 next falls, hatched as undefined in
   Figures 2-10 to 2-12: m6522.vhd's level there depends on the testbench's
   previous cycle

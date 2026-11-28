@@ -1,0 +1,10 @@
+# oracle m6522.vhd 7501e85607727587941628f332acff788627a0ea (hoglet67/BeebFpga)
+W 0B 20 0
+W 08 05 1
+P PB BF 2
+W 09 00 2
+P PB FF 3
+R 08 05 3
+R 08 05 4
+R 08 05 5
+R 08 05 6
