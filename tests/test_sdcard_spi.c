@@ -179,7 +179,8 @@ test_cmd24_writes_one_block(void)
 	check(block_is(3, 0x10), "the block is written");
 
 	send_block(0xFE, 0x20);
-	check(block_is(3, 0x10), "a second block is not taken");
+	check_eq(xfer(0xFF), 0xFF, "a second block gets no data response");
+	check(block_is(3, 0x10) && block_is_zero(4), "and is not written");
 }
 
 // 7.3.3.2: CMD24 takes 'Start Block' 11111110b, not CMD25's 11111100b.
@@ -225,8 +226,21 @@ test_cmd25_writes_blocks_until_stop_tran(void)
 	check(block_is(6, 0x40), "the second at the next");
 
 	send_block(0xFC, 0x50);
-	check(block_is_zero(7), "after Stop Tran no block is taken");
-	check_eq((uint32_t)command(13, 0), 0x00, "commands are taken again");
+	check_eq(xfer(0xFF), 0xFF, "after Stop Tran a block gets no data response");
+	check(block_is_zero(7), "and is not written");
+}
+
+// 7.3.3.2: Stop Tran is one byte; the command after it is taken at once.
+static void
+test_stop_tran_is_one_byte(void)
+{
+	fresh_card();
+	initialise();
+	command(25, 5);
+	send_block(0xFC, 0x30);
+	xfer(0xFF);
+	xfer(0xFD);
+	check_eq((uint32_t)command(13, 0), 0x00, "the next command is taken");
 }
 
 // 7.3.3.1: "In case of any error ... during Write Multiple Block operation,
@@ -281,6 +295,7 @@ main(void)
 	test_cmd24_ignores_the_multiple_token();
 	test_write_out_of_range_is_a_write_error();
 	test_cmd25_writes_blocks_until_stop_tran();
+	test_stop_tran_is_one_byte();
 	test_cmd12_ends_cmd25();
 	test_a_state_keeps_the_write();
 	return x16_test_summary("sdcard_spi");
