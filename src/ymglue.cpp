@@ -905,6 +905,29 @@ class ym2151_interface : public ymfm::ymfm_interface {
 			}
 		}
 
+		// The PMS each operator's phase cache holds. Call after
+		// ops_from_image(). A new field must reach both functions.
+		static constexpr size_t PMS_IMAGE_SIZE = YM_NUM_OPERATORS;
+
+		void pms_to_image(uint8_t img[PMS_IMAGE_SIZE]) {
+			std::fill(img, img + PMS_IMAGE_SIZE, 0);
+			for (uint32_t op = 0; op < YM_NUM_OPERATORS; op++) {
+				auto *fmop = m_chip.engine().debug_operator(op);
+				if (fmop != nullptr) {
+					img[op] = (uint8_t)fmop->phase_cache().pm_sens;
+				}
+			}
+		}
+
+		void pms_from_image(const uint8_t img[PMS_IMAGE_SIZE]) {
+			for (uint32_t op = 0; op < YM_NUM_OPERATORS; op++) {
+				auto *fmop = m_chip.engine().debug_operator(op);
+				if (fmop != nullptr) {
+					fmop->phase_cache().pm_sens = img[op] & 7;
+				}
+			}
+		}
+
 		// The $08 latch, the next cycle to copy it and each channel's last
 		// copy. A new field must reach both functions.
 		static constexpr size_t KEY_IMAGE_SIZE = 2 + YM_NUM_CHANNELS;
@@ -999,6 +1022,9 @@ class ym2151_interface : public ymfm::ymfm_interface {
 			uint8_t noise_bits[NOISE_BITS_IMAGE_SIZE];
 			noise_bits_to_image(noise_bits);
 			ss_put(w, noise_bits, sizeof noise_bits);
+			uint8_t pms[PMS_IMAGE_SIZE];
+			pms_to_image(pms);
+			ss_put(w, pms, sizeof pms);
 		}
 
 		void state_load(ss_reader *r, int version) {
@@ -1081,6 +1107,11 @@ class ym2151_interface : public ymfm::ymfm_interface {
 			uint8_t noise_bits[NOISE_BITS_IMAGE_SIZE] = {};
 			if (version >= 10) {
 				ss_get(r, noise_bits, sizeof noise_bits);
+			}
+			// Before version 11 the phase read PMS from the registers.
+			uint8_t pms[PMS_IMAGE_SIZE] = {};
+			if (version >= 11) {
+				ss_get(r, pms, sizeof pms);
 			}
 			if (r->failed) {
 				return;
@@ -1165,6 +1196,9 @@ class ym2151_interface : public ymfm::ymfm_interface {
 				}
 			}
 			ops_from_image(ops);
+			if (version >= 11) {
+				pms_from_image(pms);
+			}
 		}
 
 		unsigned debug_scope_read(int ch, int16_t* dest, unsigned max_samples) {
@@ -1231,6 +1265,9 @@ class ym2151_interface : public ymfm::ymfm_interface {
 			static uint8_t ops[OP_IMAGE_SIZE];
 			ops_to_image(ops);
 			scratch.ops_from_image(ops);
+			uint8_t pms[PMS_IMAGE_SIZE];
+			pms_to_image(pms);
+			scratch.pms_from_image(pms);
 			uint8_t depths[DEPTH_IMAGE_SIZE];
 			depths_to_image(depths);
 			scratch.depths_from_image(depths);
@@ -1457,7 +1494,7 @@ extern "C" {
 	}
 
 	void YM_state_save(ss_writer *w) {
-		ss_begin(w, "YM  ", 10);
+		ss_begin(w, "YM  ", 11);
 		ss_put_bool(w, initialized);
 		if (initialized) opm_iface.state_save(w);
 		ss_end(w);

@@ -485,19 +485,22 @@ def check_ids():
         else:
             case("PSG chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"YM  ")
-        if ver == 10:
+        if ver == 11:
             # ymglue.cpp state_load: the body ends with the 22-byte bus image,
             # the 12-byte LFO image, the 80-byte noise image, the 16-byte
             # channel image, the 482-byte image of writes waiting, the 10-byte
-            # key image, the 544-byte operator image, the 48-byte depth image
-            # and the 20-byte noise bits. Versions 8 and 9 have no noise bits,
+            # key image, the 544-byte operator image, the 48-byte depth image,
+            # the 20-byte noise bits and the 32-byte PMS image. Version 10 has
+            # no PMS image, versions 8 and 9 no noise bits either,
             # version 9 its depths a sample nearer and version 8 its engine too.
             # Version 7 has no depth image, version 6 none of the three before
             # it either, and version 5 no channel image. Versions 3 and 4 hold a
             # 512-byte noise table before the bus image and no noise image;
             # version 3 has no LFO image either.
+            def v10(b):
+                return b[:-32]
             def v9(b):
-                return b[:-20]
+                return v10(b)[:-20]
             def v7(b):
                 return v9(b)[:-48]
             def v6(b):
@@ -507,6 +510,8 @@ def check_ids():
             def v4(b):
                 b = v5(b)
                 return b[:-114] + bytes(512) + b[-114:-80]
+            r, err = chunk_as(b"YM  ", 10, 0, v10)
+            case("YM chunk v10, without the PMS image, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"YM  ", 9, 0, v9)
             case("YM chunk v9, without the noise bits, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"YM  ", 8, 0, v9)
@@ -521,10 +526,10 @@ def check_ids():
             case("YM chunk v4, with its table and no noise image, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"YM  ", 3, 0, lambda b: v4(b)[:-12])
             case("YM chunk v3, also without the LFO image, loads (%s)" % (err or "ok"), r is not None)
-            r, err = chunk_as(b"YM  ", 10, 16)
-            case("YM chunk v10 16 bytes short is refused (%s)" % err, r is None and err and "YM" in err)
+            r, err = chunk_as(b"YM  ", 11, 16)
+            case("YM chunk v11 16 bytes short is refused (%s)" % err, r is None and err and "YM" in err)
         else:
-            case("YM chunk is v10 for the older-chunk cases (it is v%d)" % ver, False)
+            case("YM chunk is v11 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"VIA ")
         if ver == 5:
             # via.c via_unit_io: each unit's 33 bytes, from version 3 its 12

@@ -132,6 +132,24 @@ MUTATIONS = [
     },
     # YM2151 phase generator and LFO. Expected values: Nuked-OPM, tests/accuracy/ym2151.
     {
+        "name": "YM2151 phase: PMS read as the phase steps, not with its cache",
+        "file": "src/extern/ymfm/src/ymfm_opm.cpp",
+        # ym_channel_writes.vec
+        "find": "code = opm_apply_pm(code, pm, cache.pm_sens);",
+        "into": "code = opm_apply_pm(code, pm, ch_lfo_pm_sens_at(choffs, opoffs));",
+        "count": 1,
+        "caught_by": ["ym_accuracy"],
+    },
+    {
+        "name": "YM2151 phase: PMS cached as the sample starts, not at the slot",
+        "file": "src/extern/ymfm/src/ymfm_opm.cpp",
+        # ym_channel_writes.vec
+        "find": "cache.pm_sens = ch_lfo_pm_sens_at(choffs, opoffs);",
+        "into": "cache.pm_sens = ch_lfo_pm_sens(choffs);",
+        "count": 1,
+        "caught_by": ["ym_accuracy"],
+    },
+    {
         "name": "YM2151 phase: PM's positive zero skips no gap note",
         "file": "src/extern/ymfm/src/ymfm_opm.cpp",
         # ym_phase_pm.vec
