@@ -854,5 +854,6 @@ via_state_load(ss_reader *r)
 	const int version = ss_open(r, "VIA ");
 	via_unit_io(&via[0], NULL, r, version);
 	via_unit_io(&via[1], NULL, r, version);
+	if (version < 5) via[0].pb6 = serial_port_read_clk();
 	ss_close(r);
 }

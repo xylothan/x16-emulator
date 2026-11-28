@@ -20,7 +20,10 @@ void i2c_step(void) { }
 
 serial_port_t serial_port;
 
-bool serial_port_read_clk(void) { return true; }
+// The bus CLK line, VIA 1's PB6: high unless a test pulls it low.
+bool via_fixture_iec_clk = true;
+
+bool serial_port_read_clk(void) { return via_fixture_iec_clk; }
 bool serial_port_read_data(void) { return true; }
 
 // ─── NES controllers ────────────────────────────────────────────────────────

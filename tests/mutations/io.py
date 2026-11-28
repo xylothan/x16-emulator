@@ -549,4 +549,20 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["via_accuracy"],
     },
+    {
+        "name": "VIA T2 pulse flag sets again without a reload",
+        "file": "src/via.c",
+        "find": "\t\t*ifr |= 0x20;\n\t\tvia->timer_running[1] = false;",
+        "into": "\t\t*ifr |= 0x20;",
+        "count": 1,
+        "caught_by": ["via_timers"],
+    },
+    {
+        "name": "VIA 1 PB writes leave PB6 unread",
+        "file": "src/via.c",
+        "find": "\t\tserial_port.in.data = (pb & SERIAL_DATAIN_MASK) == 0;\n\t\tvia1_pb6_update();",
+        "into": "\t\tserial_port.in.data = (pb & SERIAL_DATAIN_MASK) == 0;",
+        "count": 1,
+        "caught_by": ["via_timers"],
+    },
 ]
