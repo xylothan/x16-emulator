@@ -526,21 +526,30 @@ def check_ids():
         else:
             case("YM chunk is v10 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"VIA ")
-        if ver == 4:
+        if ver == 5:
             # via.c via_unit_io: each unit's 33 bytes, from version 3 its 12
-            # bytes of pins, from version 4 its 6 bytes of shift register.
+            # bytes of pins, from version 4 its 6 bytes of shift register,
+            # from version 5 its 3 bytes of PB6 in place of a 4-byte count.
+            def via_unit_v4(u):
+                return u[:8] + bytes(4) + u[8:47]
+            def via_v4(b):
+                return via_unit_v4(b[:50]) + via_unit_v4(b[50:100])
             def via_v3(b):
-                return b[:45] + b[51:96]
+                v4 = via_v4(b)
+                return v4[:45] + v4[51:96]
             def via_v2(b):
-                return b[:33] + b[51:84]
+                v4 = via_v4(b)
+                return v4[:33] + v4[51:84]
+            r, err = chunk_as(b"VIA ", 4, 0, via_v4)
+            case("VIA chunk v4, without PB6, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"VIA ", 3, 0, via_v3)
             case("VIA chunk v3, without the shift register, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"VIA ", 2, 0, via_v2)
             case("VIA chunk v2, without the pins, loads (%s)" % (err or "ok"), r is not None)
-            r, err = chunk_as(b"VIA ", 4, 6)
-            case("VIA chunk v4 6 bytes short is refused (%s)" % err, r is None and err and "VIA" in err)
+            r, err = chunk_as(b"VIA ", 5, 3)
+            case("VIA chunk v5 3 bytes short is refused (%s)" % err, r is None and err and "VIA" in err)
         else:
-            case("VIA chunk is v4 for the older-chunk cases (it is v%d)" % ver, False)
+            case("VIA chunk is v5 for the older-chunk cases (it is v%d)" % ver, False)
         d.req("disconnect", {"terminateDebuggee": True})
     finally:
         try:

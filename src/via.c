@@ -21,13 +21,19 @@
 // well. After 0 comes FFFF, when the flag sets (IRQB falls N+1.5 cycles after
 // the write); T1 then reloads its latch, so a free-running period is N+2, and
 // T2 counts on.
+//
+// With ACR bit 5 set, T2 counts falls on PB6 instead (2.10): a fall seen in a
+// cycle counts as that cycle ends, unless T2C-H was written in it. The flag
+// sets as the cycle after a fall that takes the count to 0 ends.
 typedef struct {
 	unsigned timer_count[2];
-	unsigned pb6_pulse_counts;
 	uint8_t registers[15];
 	bool timer1_m1;          // T1 holds FFFF after 0: the next cycle reloads
 	bool timer_running[2];   // the timer sets its flag at the next time-out
 	bool timer_loaded[2];    // written this cycle: the cycle ends without a decrement
+	bool pb6;                // PB6's level from outside the VIA
+	bool pb6_fell;           // PB6 fell in the cycle in progress
+	bool t2_zero;            // a PB6 fall took T2 to 0: the flag sets as the next cycle ends
 	bool pb7_output;
 	unsigned consumed;       // cycles stepped since the main loop last stepped
 	// Pins, after the W65C22 datasheet (WDC): Table 2-5, Figures 4-3 to 4-7.
@@ -64,6 +70,8 @@ via_init(via_t *via)
 	via->timer_loaded[0] = false;
 	via->timer_loaded[1] = false;
 	via->timer1_m1 = false;
+	via->pb6_fell = false;
+	via->t2_zero = false;
 	via->consumed = 0;
 	via->pb7_output = true;
 	via->ca1 = via->ca2 = via->cb1 = via->cb2 = true;
@@ -215,6 +223,14 @@ via_control_input(via_t *via, int pin, bool level)
 	}
 }
 
+// PB6's level from outside. A fall counts for T2 in pulse mode.
+static void
+via_pb6_input(via_t *via, bool level)
+{
+	if (via->pb6 && !level) via->pb6_fell = true;
+	via->pb6 = level;
+}
+
 static void
 via_clear_pra_irqs(via_t *via)
 {
@@ -315,6 +331,7 @@ via_write(via_t *via, uint8_t reg, uint8_t value)
 			break;
 		case 9: // T2H
 			via->registers[13] &= ~0x20;
+			via->t2_zero = false;
 			via->timer_count[1] = ((unsigned)value << 8) | via->registers[8];
 			via->timer_running[1] = true;
 			via->timer_loaded[1] = true;
@@ -390,6 +407,17 @@ via_sr_step(via_t *via, unsigned clocks, bool t2)
 	}
 }
 
+// The cycle after a PB6 fall took T2 to 0 ends: the flag sets, once per load.
+static void
+via_t2_zero(via_t *via, uint8_t *ifr)
+{
+	if (via->t2_zero && via->timer_running[1]) {
+		*ifr |= 0x20;
+		via->timer_running[1] = false;
+	}
+	via->t2_zero = false;
+}
+
 static void
 via_step(via_t *via, unsigned clocks)
 {
@@ -441,24 +469,29 @@ via_step(via_t *via, unsigned clocks)
 	// T2, unless it clocks the SR
 	const uint8_t mode = via_sr_mode(via);
 	const bool t2_sr = !(acr & 0x20) && via_sr_uses_t2(mode);
-	if (!t2_sr) {
+	const bool fell = via->pb6_fell;
+	if (clocks) via->pb6_fell = false;
+	if (!t2_sr && clocks) {
 		cnt = via->timer_count[1];
-		if (acr & 0x20) {
-			n = via->pb6_pulse_counts;
-		} else {
-			n = clocks;
-			if (n && via->timer_loaded[1]) {
-				via->timer_loaded[1] = false;
-				n--;
+		n = clocks;
+		via_t2_zero(via, &ifr);
+		if (via->timer_loaded[1]) {
+			via->timer_loaded[1] = false;
+			n--;
+		} else if ((acr & 0x20) && fell) {
+			via->t2_zero = cnt == 1;
+			cnt = (cnt - 1) & 0xffff;
+		}
+		if (clocks > 1) via_t2_zero(via, &ifr);
+		if (!(acr & 0x20)) {
+			if (n > cnt && via->timer_running[1]) {
+				ifr |= 0x20;
+				via->timer_running[1] = false;
 			}
+			cnt = (cnt - n) & 0xffff;
 		}
-		via->timer_count[1] = (cnt - n) & 0xffff;
-		if (n > cnt && via->timer_running[1]) {
-			ifr |= 0x20;
-			via->timer_running[1] = false;
-		}
+		via->timer_count[1] = cnt;
 	}
-	via->pb6_pulse_counts = 0;
 
 	via->ca2_pulse = (uint8_t)(clocks >= via->ca2_pulse ? 0 : via->ca2_pulse - clocks);
 	via->cb2_pulse = (uint8_t)(clocks >= via->cb2_pulse ? 0 : via->cb2_pulse - clocks);
@@ -523,6 +556,15 @@ via1_init()
 	serial_port.in.data = 0;
 	serial_port.out.clk = 1;
 	serial_port.out.data = 1;
+	via[0].pb6 = serial_port_read_clk();
+}
+
+// PB6 is the IEC bus CLK line. The VIA moves it through PB4, a device on the
+// bus between instructions.
+void
+via1_pb6_update()
+{
+	via_pb6_input(&via[0], serial_port_read_clk());
 }
 
 // DDR=0 (input)  -> take input bit
@@ -597,6 +639,7 @@ via1_write(uint8_t reg, uint8_t value)
 		serial_port.in.atn = (pb & SERIAL_ATNIN_MASK) != 0;
 		serial_port.in.clk = (pb & SERIAL_CLOCKIN_MASK) == 0;
 		serial_port.in.data = (pb & SERIAL_DATAIN_MASK) == 0;
+		via1_pb6_update();
 
 	} else if (reg == 1 || reg == 3 || reg == 15) {
 		i2c_step();
@@ -676,7 +719,10 @@ via2_drive(int pin, uint8_t level)
 	via_t *v = &via[1];
 	switch (pin) {
 		case VIA_PIN_PA: v->pa_pins = level; break;
-		case VIA_PIN_PB: v->pb_pins = level; break;
+		case VIA_PIN_PB:
+			v->pb_pins = level;
+			via_pb6_input(v, (level & 0x40) != 0);
+			break;
 		default: via_control_input(v, pin, level != 0); break;
 	}
 }
@@ -734,7 +780,8 @@ via_unit_io(via_t *v, ss_writer *w, ss_reader *r, int version)
 	for (int i = 0; i < 2; i++) {
 		if (w) ss_put_u32(w, v->timer_count[i]); else v->timer_count[i] = ss_get_u32(r);
 	}
-	if (w) ss_put_u32(w, v->pb6_pulse_counts); else v->pb6_pulse_counts = ss_get_u32(r);
+	// Before version 5, a PB6 pulse count that was always 0.
+	if (r && version < 5) (void)ss_get_u32(r);
 	if (w) ss_put(w, v->registers, sizeof v->registers); else ss_get(r, v->registers, sizeof v->registers);
 	if (w) ss_put_bool(w, v->timer1_m1); else v->timer1_m1 = ss_get_bool(r);
 	for (int i = 0; i < 2; i++) {
@@ -779,15 +826,25 @@ via_unit_io(via_t *v, ss_writer *w, ss_reader *r, int version)
 		v->sr_cb2 = v->registers[10] >> 7;
 		v->sr_shift = v->sr_out = false;
 	}
+	// Version 5 adds PB6 for T2's pulse counting. Before it, nothing reached PB6.
+	if (w || version >= 5) {
+		bool *flags[] = { &v->pb6, &v->pb6_fell, &v->t2_zero };
+		for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
+			if (w) ss_put_bool(w, *flags[i]); else *flags[i] = ss_get_bool(r);
+		}
+	} else {
+		v->pb6 = true;
+		v->pb6_fell = v->t2_zero = false;
+	}
 	if (r) v->consumed = 0;
 }
 
 void
 via_state_save(ss_writer *w)
 {
-	ss_begin(w, "VIA ", 4);
-	via_unit_io(&via[0], w, NULL, 4);
-	via_unit_io(&via[1], w, NULL, 4);
+	ss_begin(w, "VIA ", 5);
+	via_unit_io(&via[0], w, NULL, 5);
+	via_unit_io(&via[1], w, NULL, 5);
 	ss_end(w);
 }
 

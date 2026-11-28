@@ -117,6 +117,34 @@ def sr_in_ext(flip):
     return [w(SR, 0x00), w(ACR, 0x0C), w(IER, 0x84), r(SR)] + watch(c + 2, pins) + [r(SR)]
 
 
+def pb6_pulses(starts, low=1):
+    """PB6 low for `low` cycles from each of `starts`, as pins for each_cycle."""
+    pins = {}
+    for c in starts:
+        pins.setdefault(c, []).append(("PB", 0xBF))
+        pins.setdefault(c + low, []).append(("PB", 0xFF))
+    return pins
+
+
+def each_cycle(k, reads, pins=None):
+    """reads in each of the next k cycles; pins[c] lists (pin, level) driven
+    from the c-th of them on."""
+    out = []
+    for c in range(k):
+        for p, v in (pins or {}).get(c, []):
+            out.append(pin(p, v))
+        out += reads
+    return out
+
+
+def t2_pulses(n):
+    return [w(ACR, 0x20), w(IER, 0xA0), w(T2CL, n & 0xFF), w(T2CH, n >> 8)]
+
+
+# T2 with PB6 low for a cycle, then high, from the cycle after T2C-H is written.
+T2_LAG = [idle(1), pin("PB", 0xBF), idle(1), pin("PB", 0xFF)]
+
+
 SCRIPTS = {
     # Counter read every cycle across the time-out: Figure 2-3.
     "t1_oneshot_count": t1_setup(0x00, 5) + every_cycle(T1CH, 1) + every_cycle(T1CL, 14),
@@ -149,6 +177,28 @@ SCRIPTS = {
     "t2_read_clears": t2_setup(3) + [idle(4)] + every_cycle(T2CL, 1) + every_cycle(IFR, 3),
     "t2_reload_at_timeout": t2_setup(4) + [idle(5), w(T2CH, 0)] + every_cycle(IFR, 8),
     "t2_once": t2_setup(2) + [idle(5), w(IFR, 0x20)] + [idle(300)] + every_cycle(IFR, 2),
+    # T2 counting PB6 falls: 2.10.
+    "t2_pulse_count": t2_pulses(2) + each_cycle(30, [r(T2CL)], pb6_pulses(range(2, 30, 5), 2)),
+    "t2_pulse_ifr": t2_pulses(2) + each_cycle(30, [r(IFR), "i"], pb6_pulses(range(2, 30, 5), 2)),
+    "t2_pulse_fast": t2_pulses(9) + each_cycle(8, [r(T2CL)], pb6_pulses(range(1, 7, 2))),
+    "t2_pulse_other_bits": t2_pulses(9) + each_cycle(6, [r(T2CL)], {1: [("PB", 0x00)], 3: [("PB", 0x40)]}),
+    "t2_pulse_load_cycle": [w(ACR, 0x20), w(T2CL, 5), idle(2), pin("PB", 0xBF), w(T2CH, 0)]
+                           + each_cycle(5, [r(T2CL)], {0: [("PB", 0xFF)], 1: [("PB", 0xBF)], 2: [("PB", 0xFF)]}),
+    "t2_pulse_load_cycle_b2b": [w(ACR, 0x20), w(T2CL, 5), pin("PB", 0xBF), w(T2CH, 0), pin("PB", 0xFF)]
+                               + each_cycle(4, [r(T2CL)]),
+    "t2_pulse_n0": t2_pulses(0) + each_cycle(10, [r(IFR), "i"], pb6_pulses(range(1, 10, 2))) + [r(T2CL), r(T2CH)],
+    "t2_pulse_n100": t2_pulses(0x100) + each_cycle(8, [r(IFR), "i"], pb6_pulses(range(1, 8, 2))) + [r(T2CL), r(T2CH)],
+    "t2_pulse_lag_reload": t2_pulses(1) + T2_LAG + [w(T2CH, 0)] + each_cycle(3, [r(IFR), "i"]),
+    "t2_pulse_lag_clear": t2_pulses(1) + T2_LAG + [w(IFR, 0x20)] + each_cycle(3, [r(IFR), "i"]),
+    "t2_pulse_lag_read": t2_pulses(1) + T2_LAG + [r(T2CL)] + each_cycle(3, [r(IFR), "i"]),
+    "t2_pulse_lag_ifr": t2_pulses(1) + T2_LAG + each_cycle(4, [r(IFR), "i"]),
+    "t2_pulse_ifr_once": t2_pulses(1) + each_cycle(4, [r(IFR), "i"], pb6_pulses([1]))
+                         + [w(IFR, 0x20)] + each_cycle(6, [r(IFR), "i"], pb6_pulses([1, 3])),
+    # Into and out of pulse counting, with PB6 falling in the ACR write's cycle.
+    "t2_pulse_mode_on": [w(T2CL, 9), w(T2CH, 0), idle(1), pin("PB", 0xBF), idle(1), pin("PB", 0xFF), idle(1),
+                         pin("PB", 0xBF), w(ACR, 0x20), pin("PB", 0xFF)] + each_cycle(4, [r(T2CL)]),
+    "t2_pulse_mode_off": t2_pulses(9) + [idle(2), pin("PB", 0xBF), w(ACR, 0x00), pin("PB", 0xFF)]
+                         + each_cycle(4, [r(T2CL)]),
     # Control pins: Table 2-5.
     "ca1_negative": edge(0x00, "CA1", 0, 0x02),
     "ca1_positive": edge(0x01, "CA1", 1, 0x02),

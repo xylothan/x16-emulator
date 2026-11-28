@@ -6,7 +6,7 @@
 // ORACLE: C -- WDC W65C22S datasheet, pages 17-19, quoted inline. Fetch it
 // with `python tests/refs/fetch_refs.py`.
 //
-// NOT COVERED: PB7 output (ACR bit 7), PB6 pulse counting: nothing reads them.
+// NOT COVERED: PB7 output (ACR bit 7). PB6 pulse counting: via_accuracy.
 
 #include "support/harness.h"
 
@@ -220,7 +220,7 @@ test_t1_and_t2_cycle_by_cycle(void)
 }
 
 // p19: "A single control bit within ACR5 is used to select between these two
-//       modes." Nothing drives PB6 on VIA 2, so T2 does not count in pulse mode.
+//       modes." With PB6 held, T2 does not count in pulse mode.
 static void
 test_acr_bit_5_takes_t2_off_the_clock(void)
 {
@@ -243,6 +243,24 @@ test_acr_bit_5_takes_t2_off_the_clock(void)
 	check_eq(ifr() & IFR_T2, IFR_T2, "while on the clock the same count times out");
 }
 
+// via_t2_pulse_ifr.vec (m6522.vhd): a PB6 fall that takes T2 to 0 sets the
+// flag as the next cycle ends, inside one step as across two.
+static void
+test_pulse_flag_inside_one_step(void)
+{
+	via2_init();
+	via2_drive(VIA_PIN_PB, 0xff);
+	via2_write(VIA_ACR, ACR_T2_PULSE);
+	via2_write(VIA_T2C_L, 0x01);
+	via2_write(VIA_T2C_H, 0x00);
+	via2_step(1);
+
+	via2_drive(VIA_PIN_PB, 0xbf);
+	via2_step(2);
+	check_eq(t2_count(), 0u, "the fall counts");
+	check_eq(ifr() & IFR_T2, IFR_T2, "the flag sets as the next cycle ends");
+}
+
 int
 main(void)
 {
@@ -253,5 +271,6 @@ main(void)
 	test_loading_the_latches_does_not_disturb_a_count_in_progress();
 	test_t2_loads_counts_and_fires_once();
 	test_acr_bit_5_takes_t2_off_the_clock();
+	test_pulse_flag_inside_one_step();
 	return x16_test_summary("via_timers");
 }
