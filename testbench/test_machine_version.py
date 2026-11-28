@@ -550,6 +550,15 @@ def check_ids():
             case("VIA chunk v5 3 bytes short is refused (%s)" % err, r is None and err and "VIA" in err)
         else:
             case("VIA chunk is v5 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"SD  ")
+        if ver == 2:
+            # sdcard.c sdcard_state_save: version 2 adds a byte of write state.
+            r, err = chunk_as(b"SD  ", 1, 0, lambda b: b[:-1])
+            case("SD chunk v1, without the write state, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"SD  ", 2, 1)
+            case("SD chunk v2 1 byte short is refused (%s)" % err, r is None and err and "SD" in err)
+        else:
+            case("SD chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
         d.req("disconnect", {"terminateDebuggee": True})
     finally:
         try:
