@@ -61,6 +61,23 @@ static bool is_idle = true;
 static bool is_initialized = false;
 static bool ongoing_multiblock_read = false;
 
+// A write command's data blocks (Physical Layer Simplified Specification 9.10,
+// 7.2.4): CMD24 takes one 'Start Block' token's block, CMD25 'Start Block'
+// tokens' blocks until a 'Stop Tran' token (7.3.3.2).
+enum {
+	WRITE_NONE,
+	WRITE_SINGLE,
+	WRITE_MULTIPLE,
+};
+static uint8_t write_state = WRITE_NONE;
+
+#define TOKEN_START_BLOCK       0xFE
+#define TOKEN_START_BLOCK_MULTI 0xFC
+#define TOKEN_STOP_TRAN         0xFD
+// Data response token, 7.3.3.1: xxx0sss1.
+#define DATA_ACCEPTED    0x05
+#define DATA_WRITE_ERROR 0x0D
+
 static const uint8_t *response = NULL;
 static int response_length = 0;
 static int response_counter = 0;
@@ -292,20 +309,52 @@ set_response_r2(void)
 	}
 }
 
+// R3, 7.3.2.4: R1, then the OCR (5.1). Bit 31 is set once power-up has
+// finished, and only then does bit 30, CCS, say the card is SDHC. 2.7-3.6 V.
 static void
 set_response_r3(void)
 {
-	static const uint8_t r3[] = {0xC0, 0xFF, 0x80, 0x00};
+	static uint8_t r3[5];
+	r3[0] = is_idle ? 1 : 0;
+	r3[1] = is_initialized ? 0xC0 : 0x00;
+	r3[2] = 0xFF;
+	r3[3] = 0x80;
+	r3[4] = 0x00;
 	response = r3;
 	response_length = sizeof(r3);
 }
 
+// R7, 7.3.2.6 and Table 7-5: R1, then the voltage accepted and the check
+// pattern echoed from CMD8's argument. The voltage echoes only when VHS has one
+// bit set and it is one the card supports: 0001b, 2.7-3.6 V.
 static void
 set_response_r7(void)
 {
-	static const uint8_t r7[] = {1, 0x00, 0x00, 0x01, 0xAA};
+	static uint8_t r7[5];
+	const uint8_t vhs = rxbuf[3] & 0x0F;
+	r7[0] = is_idle ? 1 : 0;
+	r7[1] = 0x00;
+	r7[2] = 0x00;
+	r7[3] = vhs == 0x01 ? vhs : 0x00;
+	r7[4] = rxbuf[4];
 	response = r7;
 	response_length = sizeof(r7);
+}
+
+// The CRC7 of a command's first five bytes, as its sixth byte carries it in
+// bits 7-1 (4.5).
+static uint8_t
+command_crc7(const uint8_t *cmd)
+{
+	uint8_t crc = 0;
+	for (int i = 0; i < 5; i++) {
+		for (int b = 7; b >= 0; b--) {
+			const uint8_t bit = ((cmd[i] >> b) & 1) ^ (crc >> 6);
+			crc = (uint8_t)((crc << 1) & 0x7F);
+			if (bit) crc ^= 0x09;
+		}
+	}
+	return crc;
 }
 
 // ── Trace helpers ─────────────────────────────────────────────────────────────
@@ -423,6 +472,53 @@ static int loadBlock(uint8_t *dest)
 	return response_length;
 }
 
+// A data block for a write command, from rxbuf[1]. Returns the data response
+// token. An address out of range is found only while programming (7.2.4), and
+// reported as a write error: the data response carries only CRC and write
+// errors.
+static uint8_t
+write_block(void)
+{
+#ifdef VERBOSE
+	printf("*** SD Writing LBA %d\n", lba);
+#endif
+	if ((Sint64)lba * 512 >= x16size(sdcard_file)) {
+		if (io_trace_wants(IO_DEV_SDCARD)) {
+			io_trace_event(IO_DEV_SDCARD, "ERROR write lba=%u out of range", lba);
+		}
+		return DATA_WRITE_ERROR;
+	}
+	// A state does not hold the image, so a write ends what can be replayed,
+	// and a replay reaching it leaves the image alone.
+	if (input_log_is_recording()) {
+		input_log_end_unverified("SD card write");
+	}
+	int bytes_written = 512;
+	if (input_log_mode != INPUT_LOG_REPLAYING) {
+		x16seek(sdcard_file, (Sint64)lba * 512, XSEEK_SET);
+		bytes_written = (int)x16write(sdcard_file, rxbuf + 1, 1, 512);
+	}
+	if (bytes_written != 512) {
+		printf("Warning: short write!\n");
+	}
+	stat_blocks_written++;
+	stat_bytes_written += 512;
+	sdcard_fat_note_access(lba, true, 512);
+	history_note(lba, true);
+	trace_block(lba, true);
+	return DATA_ACCEPTED;
+}
+
+static void
+set_data_response(uint8_t token)
+{
+	static uint8_t data_response;
+	data_response = token;
+	response = &data_response;
+	response_length = 1;
+	response_counter = 0;
+}
+
 uint8_t
 sdcard_handle(uint8_t inbyte)
 {
@@ -459,7 +555,12 @@ sdcard_handle(uint8_t inbyte)
 	} else {
 		rxbuf[rxbuf_idx++] = inbyte;
 
-		if ((rxbuf[0] & 0xC0) == 0x40 && rxbuf_idx == 6) {
+		if (rxbuf_idx == 1 && write_state == WRITE_MULTIPLE && inbyte == TOKEN_STOP_TRAN) {
+			// The card is not busy: programming takes no time here.
+			rxbuf_idx   = 0;
+			write_state = WRITE_NONE;
+			response    = NULL;
+		} else if ((rxbuf[0] & 0xC0) == 0x40 && rxbuf_idx == 6) {
 			rxbuf_idx = 0;
 
 			// Check for start-bit + transmission bit
@@ -467,7 +568,11 @@ sdcard_handle(uint8_t inbyte)
 				response = NULL;
 				return 0xFF;
 			}
+			// CMD8's CRC is checked even with CRC off (7.2.2).
+			const bool crc_ok = (rxbuf[5] >> 1) == command_crc7(rxbuf);
 			rxbuf[0] &= 0x3F;
+			// A command ends the blocks a write command was taking.
+			write_state = WRITE_NONE;
 
 			// Use upper command bit to indicate this is an ACMD
 			if (is_acmd) {
@@ -491,7 +596,15 @@ sdcard_handle(uint8_t inbyte)
 
 				case CMD8: {
 					// SEND_IF_COND: Sends SD Memory Card interface condition that includes host supply voltage
-					set_response_r7();
+					if (crc_ok) {
+						set_response_r7();
+					} else {
+						// Table 7-5: R1 only, with the CRC error.
+						static uint8_t r1_crc;
+						r1_crc = (is_idle ? 1 : 0) | 0x08;
+						response = &r1_crc;
+						response_length = 1;
+					}
 					break;
 				}
 
@@ -545,16 +658,12 @@ sdcard_handle(uint8_t inbyte)
 					break;
 				}
 
-				case CMD24: {
-					// WRITE_BLOCK
+				case CMD24:
+				case CMD25: {
+					// WRITE_BLOCK, WRITE_MULTIPLE_BLOCK
 					lba = (rxbuf[1] << 24) | (rxbuf[2] << 16) | (rxbuf[3] << 8) | rxbuf[4];
-					if (rxbuf_idx > 4 && (Sint64)lba * 512 >= x16size(sdcard_file)) {
-						static uint8_t bad_lba[2] = {0x00, 0x08};
-						response = bad_lba;
-						response_length = 2;
-					} else {
-						set_response_r1();
-					}
+					write_state = rxbuf[0] == CMD24 ? WRITE_SINGLE : WRITE_MULTIPLE;
+					set_response_r1();
 					break;
 				}
 
@@ -588,36 +697,14 @@ sdcard_handle(uint8_t inbyte)
 
 		} else if (rxbuf_idx == 515) {
 			rxbuf_idx = 0;
-			// Check for 'start block' byte
-			if (last_cmd == CMD24 && rxbuf[0] == 0xFE) {
-#ifdef VERBOSE
-				printf("*** SD Writing LBA %d\n", lba);
-#endif
-				if ((Sint64)lba * 512 >= x16size(sdcard_file)) {
-					// do nothing?
-						if (io_trace_wants(IO_DEV_SDCARD)) {
-							io_trace_event(IO_DEV_SDCARD, "ERROR write lba=%u out of range", lba);
-						}
-					} else {
-						// A state does not hold the image, so a write ends what can
-						// be replayed, and a replay reaching it leaves the image alone.
-						if (input_log_is_recording()) {
-							input_log_end_unverified("SD card write");
-						}
-						int bytes_written = 512;
-						if (input_log_mode != INPUT_LOG_REPLAYING) {
-							x16seek(sdcard_file, (Sint64)lba * 512, XSEEK_SET);
-							bytes_written = x16write(sdcard_file, rxbuf + 1, 1, 512);
-						}
-						if (bytes_written != 512) {
-							printf("Warning: short write!\n");
-						}
-						stat_blocks_written++;
-						stat_bytes_written += 512;
-						sdcard_fat_note_access(lba, true, 512);
-						history_note(lba, true);
-						trace_block(lba, true);
-					}
+			const uint8_t token = write_state == WRITE_MULTIPLE ? TOKEN_START_BLOCK_MULTI : TOKEN_START_BLOCK;
+			if (write_state != WRITE_NONE && rxbuf[0] == token) {
+				set_data_response(write_block());
+				if (write_state == WRITE_SINGLE) {
+					write_state = WRITE_NONE;
+				} else {
+					lba++;
+				}
 			}
 		}
 	}
@@ -665,7 +752,7 @@ static uint8_t loaded_response[2 + 512 + 2];
 void
 sdcard_state_save(ss_writer *w)
 {
-	ss_begin(w, "SD  ", 1);
+	ss_begin(w, "SD  ", 2);
 	ss_put(w, rxbuf, sizeof rxbuf);
 	ss_put_u32(w, (uint32_t)rxbuf_idx);
 	ss_put_u32(w, lba);
@@ -688,13 +775,14 @@ sdcard_state_save(ss_writer *w)
 	ss_put_u32(w, (uint32_t)resp_len);
 	ss_put_u32(w, (uint32_t)response_counter);
 	ss_put(w, resp, sizeof resp);
+	ss_put_u8(w, write_state);
 	ss_end(w);
 }
 
 void
 sdcard_state_load(ss_reader *r)
 {
-	ss_open(r, "SD  ");
+	const int version = ss_open(r, "SD  ");
 	ss_get(r, rxbuf, sizeof rxbuf);
 	rxbuf_idx               = (int)ss_get_u32(r);
 	lba                     = ss_get_u32(r);
@@ -709,5 +797,12 @@ sdcard_state_load(ss_reader *r)
 	response_counter        = (int)ss_get_u32(r);
 	ss_get(r, loaded_response, sizeof loaded_response);
 	response = has_response ? loaded_response : NULL;
+	// Version 2 adds the write state. Before it, a CMD24 was told apart by
+	// last_cmd, and no CMD25 took blocks.
+	if (version >= 2) {
+		write_state = ss_get_u8(r);
+	} else {
+		write_state = last_cmd == CMD24 ? WRITE_SINGLE : WRITE_NONE;
+	}
 	ss_close(r);
 }

@@ -127,6 +127,13 @@ does, and checks:
   and 6.1;
 - the SMC against x16-smc r48.0.0 (0a2684d): `x16-smc.ino` and `smc_wire.cpp`.
 
+## SD card
+
+`sdcard_spi` drives the card a byte at a time and checks its SPI-mode
+commands, responses and data tokens against the SD Physical Layer Simplified
+Specification 9.10, chapter 7. CMD13 before initialisation answers `1F FF`, as
+the KERNAL's `fat32/sdcard.s` records of real cards.
+
 ## Not covered
 
 - NTSC, RGB, interlaced and 240p output
@@ -138,6 +145,8 @@ does, and checks:
   addresses share upper bits in the decoded netlist.
 - The DAC's 48 kHz output rate: 6 frames per 3125 clocks, against one render per 512
 - SPI
+- SD card programming time: the card is never busy after a block
+- SD CRC ON mode (CMD59), and CMD13 between CMD0 and the end of initialisation
 - FPGA reconfiguration
 - YM2151 test register ($01) bits 1, 6 and 7, the LFO steps bits 2 and 3 add,
   and reads of the address port

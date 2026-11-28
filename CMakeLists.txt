@@ -905,6 +905,12 @@ x16_add_test(vera_bandwidth
 x16_add_test(sdcard_fat
     SOURCES tests/test_sdcard_fat.c tests/support/harness.c src/sdcard_fat.c)
 
+# The SD card's SPI-mode protocol against the SD Physical Layer Simplified
+# Specification, chapter 7.
+x16_add_test(sdcard_spi NEEDS_SDL
+    SOURCES tests/test_sdcard_spi.c tests/support/sdcard_fixture.c tests/support/harness.c
+            src/sdcard.c src/sdcard_fat.c)
+
 # Where screenshots, dumps and profile exports go: libc only.
 x16_add_test(export_paths
     SOURCES tests/test_export_paths.c tests/support/harness.c src/export_paths.c)
