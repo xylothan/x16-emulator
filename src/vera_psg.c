@@ -109,7 +109,7 @@ psg_writereg_at(uint8_t reg, uint8_t val, unsigned clocks)
 	const int read = 6 * (reg / 4) + (reg & 3) - 2;
 	const uint64_t bit = (uint64_t)1 << reg;
 	for (int k = 0; k < 2; k++) {
-		if ((int)clocks > read + 512 * k && !(held_mask[k] & bit)) {
+		if (clocks && (int)clocks > read + 512 * k && !(held_mask[k] & bit)) {
 			held[k][reg] = reg_shadow[reg];
 			held_mask[k] |= bit;
 		}
@@ -146,6 +146,16 @@ step_noise(void)
 	noise_state = (noise_state << 1) | (((noise_state >> 1) ^ (noise_state >> 2) ^ (noise_state >> 4) ^ (noise_state >> 15)) & 1);
 }
 
+// The next render's scan has read nothing yet but what a write just before
+// its next_sample held.
+static void
+next_scan(void)
+{
+	memcpy(held[0], held[1], sizeof(held[0]));
+	held_mask[0] = held_mask[1];
+	held_mask[1] = 0;
+}
+
 static void
 render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 {
@@ -156,6 +166,7 @@ render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 		*host_right = dac_hr;
 		ahead = false;
 		step_noise();
+		next_scan();
 		return;
 	}
 
@@ -232,11 +243,7 @@ render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 
 	step_noise();
 
-	// The next render's scan has read nothing yet but what the last write
-	// before its next_sample held.
-	memcpy(held[0], held[1], sizeof(held[0]));
-	held_mask[0] = held_mask[1];
-	held_mask[1] = 0;
+	next_scan();
 
 	// psg.v:211-215, audio.v:94-104: the DAC takes this sum at the next
 	// next_sample, when the render is computed.

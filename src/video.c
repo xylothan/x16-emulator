@@ -4894,12 +4894,7 @@ video_space_read_range(uint8_t* dest, uint32_t address, uint32_t size)
 static void
 write_psg(uint8_t reg, uint8_t value)
 {
-	const unsigned clocks = audio_vera_clocks();
-	if (clocks) {
-		psg_writereg_at(reg, value, clocks);
-	} else {
-		psg_writereg(reg, value);
-	}
+	psg_writereg_at(reg, value, audio_vera_clocks());
 }
 
 void

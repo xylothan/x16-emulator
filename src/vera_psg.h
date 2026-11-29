@@ -16,7 +16,8 @@ extern "C" {
 void psg_reset(void);
 // A write `clocks` VERA clocks (1-512) after the last render's next_sample.
 // The render computed next is the one whose scan began there: it takes the
-// write only if the scan had not yet read the byte.
+// write only if the scan had not yet read the byte. With `clocks` 0, while
+// nothing renders, every render takes it.
 void psg_writereg_at(uint8_t reg, uint8_t val, unsigned clocks);
 // A write with no clock, as if made between two scans.
 #define PSG_WRITE_BETWEEN_SCANS 256

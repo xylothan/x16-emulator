@@ -116,6 +116,19 @@ main(void)
 	check(again.len == before.len && memcmp(again.data + SS_CHUNK_HEADER, before.data + SS_CHUNK_HEADER, 16 * 14) == 0,
 	      "and steps no voice");
 
+	// Voice 2's volume is read at 10: a write before or after that, in the
+	// window after a version 2 load, reaches the render after the one it held.
+	int16_t first[2 * 2], later[2 * 2];
+	psg_reset();
+	load(v2, v2_len);
+	psg_writereg_at(2 * 4 + 2, 0xFF, 1);
+	psg_render(first, 2);
+	psg_reset();
+	load(v2, v2_len);
+	psg_writereg_at(2 * 4 + 2, 0xFF, 100);
+	psg_render(later, 2);
+	check(first[2] == later[2] && first[3] == later[3], "a write after a version 2 load reaches the next render");
+
 	uint8_t v1[4096];
 	const size_t v1_len = as_older(&v3, v1, V3_TAIL + 4, 1);
 	psg_reset();
