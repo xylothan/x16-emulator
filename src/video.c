@@ -3757,8 +3757,11 @@ video_state_load(ss_reader *r)
 bool
 video_get_irq_out()
 {
-	uint8_t tmp_isr = isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
-	return (tmp_isr & ien) != 0;
+	if (isr & ien) {
+		return true;
+	}
+	// AFLOW (ISR bit 3) reaches the pin only through IEN bit 3.
+	return (ien & 8) && pcm_is_fifo_almost_empty_at(audio_vera_read_clocks());
 }
 
 //

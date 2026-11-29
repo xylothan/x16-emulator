@@ -278,6 +278,13 @@ pcm_write_fifo(uint8_t val)
 bool
 pcm_is_fifo_almost_empty_at(unsigned clocks)
 {
+	// The rest of a fetch takes at most 4 bytes and adds none.
+	if (fs.cnt < 1024) {
+		return true;
+	}
+	if (fs.cnt >= 1024 + 4) {
+		return false;
+	}
 	struct fetch f = fs;
 	fetch_run(&f, read_until(clocks));
 	return f.cnt < 1024;

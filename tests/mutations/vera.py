@@ -21,6 +21,15 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["vera_pcm"],
     },
+    {
+        "name": "PCM almost-empty shortcut is off by one",
+        "file": "src/vera_pcm.c",
+        # audio_fifo.v:28
+        "find": "if (fs.cnt < 1024) {",
+        "into": "if (fs.cnt <= 1024) {",
+        "count": 1,
+        "caught_by": ["vera_pcm"],
+    },
     # No AUDIO_RATE fold mutation: top.v:481 stores raw; recorded as a divergence.
     {
         "name": "VERA debug read clears the FX accumulator",
@@ -350,8 +359,8 @@ MUTATIONS = [
         "file": "src/video.c",
         # top.v:1201  assign extbus_irq_n = (irq_status & irq_enable) == 0;
         # Dropping the mask interrupts on every VSYNC.
-        "find": "return (tmp_isr & ien) != 0;",
-        "into": "return tmp_isr != 0;",
+        "find": "if (isr & ien) {",
+        "into": "if (isr) {",
         "count": 1,
         "caught_by": ["vera_irq"],
     },
