@@ -48,7 +48,17 @@ static uint16_t volume_lut[64] = {
 
 static uint16_t noise_state;
 
-// The sum of the last sample, which the DAC takes at the start of the next.
+// A render's scan reads byte b of voice c at clock 6c + b - 2 from its
+// next_sample (psg.v:203-233), and the render is computed at the next one.
+// A byte written after the scan read it is held at the value read, for the
+// render in progress (held[0]) and, for a byte read before next_sample,
+// the one after (held[1]).
+static uint8_t  held[2][PSG_NUM_REGS];
+static uint64_t held_mask[2];
+
+// A state from before this rendered a sample ahead: its sum, for the next
+// render to give.
+static bool    ahead;
 static int16_t dac_l, dac_r;
 static int16_t dac_hl, dac_hr; // the host mix, without muted voices
 
@@ -79,13 +89,31 @@ psg_reset(void)
 	memset(scope_buf, 0, sizeof(scope_buf));
 	scope_wridx = 0;
 	noise_state = 1;
+	memset(held, 0, sizeof(held));
+	held_mask[0] = held_mask[1] = 0;
+	ahead = false;
 	dac_l = dac_r = dac_hl = dac_hr = 0;
 }
 
 void
 psg_writereg(uint8_t reg, uint8_t val)
 {
+	psg_writereg_at(reg, val, PSG_WRITE_BETWEEN_SCANS);
+}
+
+void
+psg_writereg_at(uint8_t reg, uint8_t val, unsigned clocks)
+{
 	reg &= 0x3f;
+
+	const int read = 6 * (reg / 4) + (reg & 3) - 2;
+	const uint64_t bit = (uint64_t)1 << reg;
+	for (int k = 0; k < 2; k++) {
+		if ((int)clocks > read + 512 * k && !(held_mask[k] & bit)) {
+			held[k][reg] = reg_shadow[reg];
+			held_mask[k] |= bit;
+		}
+	}
 
 	reg_shadow[reg] = val;
 
@@ -109,9 +137,28 @@ psg_writereg(uint8_t reg, uint8_t val)
 	}
 }
 
+// VERA 49.0.6 bitstream: the noise LFSR (psg.v:128) steps once per sample, so
+// every voice that wraps in a sample latches the same bits. A render is
+// computed a sample late, before its step.
+static void
+step_noise(void)
+{
+	noise_state = (noise_state << 1) | (((noise_state >> 1) ^ (noise_state >> 2) ^ (noise_state >> 4) ^ (noise_state >> 15)) & 1);
+}
+
 static void
 render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 {
+	if (ahead) {
+		*left  = dac_l;
+		*right = dac_r;
+		*host_left  = dac_hl;
+		*host_right = dac_hr;
+		ahead = false;
+		step_noise();
+		return;
+	}
+
 	int16_t l = 0;
 	int16_t r = 0;
 	int16_t hl = 0;
@@ -119,24 +166,33 @@ render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 
 	const bool capture = scope_armed > 0;
 
-	// VERA 49.0.6 bitstream: the noise LFSR (psg.v:128) steps once per sample,
-	// before the voices, so every voice that wraps in a sample latches the same bits.
-	noise_state = (noise_state << 1) | (((noise_state >> 1) ^ (noise_state >> 2) ^ (noise_state >> 4) ^ (noise_state >> 15)) & 1);
-
 	for (int i = 0; i < 16; i++) {
 		struct channel *ch = &channels[i];
+
+		// The bytes as the scan read them.
+		uint8_t b[4];
+		for (int k = 0; k < 4; k++) {
+			const int reg = 4 * i + k;
+			b[k] = (held_mask[0] >> reg & 1) ? held[0][reg] : reg_shadow[reg];
+		}
+		const uint32_t freq     = b[0] | (b[1] << 8);
+		const bool     ch_right = (b[2] & 0x80) != 0;
+		const bool     ch_left  = (b[2] & 0x40) != 0;
+		const uint16_t volume   = volume_lut[b[2] & 0x3F];
+		const uint8_t  pw       = b[3] & 0x3F;
+		const uint8_t  waveform = b[3] >> 6;
 
 		// psg.v:146-168: the signal is formed from the phase and noise as they
 		// were before this sample's update.
 		uint32_t v = 0;
-		switch (ch->waveform) {
-			case WF_PULSE: v = ((ch->phase >> 10) > ch->pw) ? 0 : 0x3F; break;
-    		case WF_SAWTOOTH: v = (ch->phase >> 11) ^ ((ch->pw ^ 0x3f) & 0x3f); break;
-			case WF_TRIANGLE: v = ((ch->phase & 0x10000) ? (~(ch->phase >> 10) & 0x3F) : ((ch->phase >> 10) & 0x3F)) ^ ((ch->pw ^ 0x3f) & 0x3f); break;		
+		switch (waveform) {
+			case WF_PULSE: v = ((ch->phase >> 10) > pw) ? 0 : 0x3F; break;
+			case WF_SAWTOOTH: v = (ch->phase >> 11) ^ ((pw ^ 0x3f) & 0x3f); break;
+			case WF_TRIANGLE: v = ((ch->phase & 0x10000) ? (~(ch->phase >> 10) & 0x3F) : ((ch->phase >> 10) & 0x3F)) ^ ((pw ^ 0x3f) & 0x3f); break;
 			case WF_NOISE: v = ch->noiseval; break;
 		}
 
-		uint32_t new_phase = (ch->left || ch->right) ? ((ch->phase + ch->freq) & 0x1FFFF) : 0;
+		uint32_t new_phase = (ch_left || ch_right) ? ((ch->phase + freq) & 0x1FFFF) : 0;
 		if ((ch->phase & 0x10000) && !(new_phase & 0x10000)) {
 			ch->noiseval = (noise_state >> 1) & 0x3F;
 		}
@@ -146,7 +202,7 @@ render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 			sv |= 0xFFC0;
 		}
 
-		int16_t val = sv * ch->volume;
+		int16_t val = sv * volume;
 
 		ch->last_sample = val;
 		uint16_t mag = (uint16_t)(val < 0 ? -val : val);
@@ -157,32 +213,37 @@ render(int16_t *left, int16_t *right, int16_t *host_left, int16_t *host_right)
 			scope_buf[i][scope_wridx] = val;
 		}
 
-		if (ch->left) {
+		if (ch_left) {
 			l += val >> 3;
 		}
-		if (ch->right) {
+		if (ch_right) {
 			r += val >> 3;
 		}
 		if (effective_mute & (1u << i)) {
 			continue;
 		}
-		if (ch->left) {
+		if (ch_left) {
 			hl += val >> 3;
 		}
-		if (ch->right) {
+		if (ch_right) {
 			hr += val >> 3;
 		}
 	}
 
-	// psg.v:211-215, audio.v:94-104: the DAC takes the previous sample's sum.
-	*left  = dac_l;
-	*right = dac_r;
-	*host_left  = dac_hl;
-	*host_right = dac_hr;
-	dac_l  = l;
-	dac_r  = r;
-	dac_hl = hl;
-	dac_hr = hr;
+	step_noise();
+
+	// The next render's scan has read nothing yet but what the last write
+	// before its next_sample held.
+	memcpy(held[0], held[1], sizeof(held[0]));
+	held_mask[0] = held_mask[1];
+	held_mask[1] = 0;
+
+	// psg.v:211-215, audio.v:94-104: the DAC takes this sum at the next
+	// next_sample, when the render is computed.
+	*left  = l;
+	*right = r;
+	*host_left  = hl;
+	*host_right = hr;
 
 	if (capture) {
 		scope_buf[PSG_SCOPE_MIX_L][scope_wridx] = hl;
@@ -348,6 +409,10 @@ psg_debug_scope_predict(int16_t (*dest)[PSG_SCOPE_SAMPLES], unsigned num_samples
 	memcpy(saved_channels, channels, sizeof(channels));
 	const uint16_t saved_noise = noise_state;
 	const int16_t saved_dac[4] = { dac_l, dac_r, dac_hl, dac_hr };
+	const bool saved_ahead = ahead;
+	uint8_t saved_held[2][PSG_NUM_REGS];
+	memcpy(saved_held, held, sizeof(held));
+	const uint64_t saved_mask[2] = { held_mask[0], held_mask[1] };
 	const unsigned saved_armed = scope_armed;
 	scope_armed = 0;
 
@@ -367,20 +432,24 @@ psg_debug_scope_predict(int16_t (*dest)[PSG_SCOPE_SAMPLES], unsigned num_samples
 	dac_r  = saved_dac[1];
 	dac_hl = saved_dac[2];
 	dac_hr = saved_dac[3];
+	ahead = saved_ahead;
+	memcpy(held, saved_held, sizeof(held));
+	held_mask[0] = saved_mask[0];
+	held_mask[1] = saved_mask[1];
 	scope_armed = saved_armed;
 	return n;
 }
 
 // ─── Save states ─────────────────────────────────────────────────────────────
 //
-// Each voice's registers and oscillator, the shared noise generator, and the
-// register shadow. The debug mirrors (last sample, peak) and the scope capture
+// Each voice's registers and oscillator, the shared noise generator, the
+// register shadow and the bytes held for the scan. The debug mirrors (last sample, peak) and the scope capture
 // belong to the debugger and are left as they are.
 
 void
 psg_state_save(ss_writer *w)
 {
-	ss_begin(w, "PSG ", 2);
+	ss_begin(w, "PSG ", 3);
 	for (int i = 0; i < 16; i++) {
 		const struct channel *ch = &channels[i];
 		ss_put_u16(w, ch->freq);
@@ -396,6 +465,12 @@ psg_state_save(ss_writer *w)
 	ss_put_u16(w, noise_state);
 	ss_put_u16(w, (uint16_t)dac_l);
 	ss_put_u16(w, (uint16_t)dac_r);
+	ss_put_bool(w, ahead);
+	for (int k = 0; k < 2; k++) {
+		ss_put_u32(w, (uint32_t)held_mask[k]);
+		ss_put_u32(w, (uint32_t)(held_mask[k] >> 32));
+		ss_put(w, held[k], sizeof held[k]);
+	}
 	ss_end(w);
 }
 
@@ -421,5 +496,17 @@ psg_state_load(ss_reader *r)
 	dac_r = version >= 2 ? (int16_t)ss_get_u16(r) : 0;
 	dac_hl = dac_l;
 	dac_hr = dac_r;
+	// Before version 3 the last render was computed at its own next_sample:
+	// the next gives its sum, and nothing is held.
+	ahead = version >= 3 ? ss_get_bool(r) : true;
+	for (int k = 0; k < 2; k++) {
+		held_mask[k] = 0;
+		memset(held[k], 0, sizeof held[k]);
+		if (version >= 3) {
+			const uint64_t lo = ss_get_u32(r);
+			held_mask[k] = lo | ((uint64_t)ss_get_u32(r) << 32);
+			ss_get(r, held[k], sizeof held[k]);
+		}
+	}
 	ss_close(r);
 }

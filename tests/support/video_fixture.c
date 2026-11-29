@@ -108,3 +108,8 @@ void DEBUGSetStopReason(const char *reason) { (void)reason; }
 // video.c calls this before each audio register access; only the pull is stubbed.
 
 void audio_render(void) { }
+
+// VERA clocks since the last audio render, which a test sets; 0 when audio
+// does not run.
+unsigned video_fixture_vera_clocks;
+unsigned audio_vera_clocks(void) { return video_fixture_vera_clocks; }

@@ -191,6 +191,8 @@ test_noise_is_latched_on_phase_wrap(void)
 
 	// Frequency 0x0800: bit 16 falls at sample 64, one latch in the first 64.
 	voice(0, 0x0800, 63, PSG_WF_NOISE, 0);
+	// psg.v:203-233: the render whose scan was under way reads the old bytes.
+	psg_render(buf, 1);
 
 	unsigned changes = 0;
 	int changed_at = -1;

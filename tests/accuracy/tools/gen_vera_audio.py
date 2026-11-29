@@ -12,7 +12,7 @@ import os
 import subprocess
 import tempfile
 
-W, R, AT = 0, 1, 3
+W, R, AT, EX = 0, 1, 3, 4
 # Render r reads voice 0 at clock 512 * (r + 1) + 1 and voice c 6c clocks later
 # (psg.v:203-233); PCM fetches in the same window (pcm.v:117-131).
 TICK, FIRST, SCAN = 512, 513, 104
@@ -45,6 +45,10 @@ class A:
     def wait(self, renders):
         self.ops.append((AT, 0, renders))
 
+    def w_at(self, r, v, off):
+        """A write landing `off` clocks after FIRST of a render at least two on."""
+        self.ops.append((EX, r, (v & 255, off)))
+
     def vram(self, addr, data, inc=1):
         self.w(0, addr & 255); self.w(1, (addr >> 8) & 255); self.w(2, (addr >> 16) | (inc << 4))
         for b in data:
@@ -74,6 +78,13 @@ def schedule(a, tail):
     for k, r, v in a.ops:
         if k == AT:
             t = FIRST + ((t - FIRST) // TICK + v) * TICK + SCAN + 1
+            continue
+        if k == EX:
+            val, off = v
+            rr = (t - FIRST) // TICK + 2
+            start = FIRST + rr * TICK + off - WRITE_DELAY - STROBE
+            lines.append(f"3 0 {start:x}\n{W} {r:x} {val:x}\n")
+            t = start + OP
             continue
         while not safe(t + STROBE + (WRITE_DELAY if k == W else 0)):
             t += 1
@@ -216,6 +227,34 @@ def pcm_full():
     return a
 
 
+# Byte b of voice c is read 6c + b - 2 clocks after FIRST (psg.v:203-233):
+# for each byte, the voice's setup and the write that changes its output.
+SCAN_BYTES = (
+    (0, 0x0000, 0x3F, 0x00, 0xFF),  # FREQ L, pulse at width 0
+    (1, 0x0000, 0x3F, 0x00, 0x04),  # FREQ H
+    (2, 0x0000, 0x10, 0x3F, 0xF0),  # volume
+    (3, 0x0000, 0x3F, 0x3F, 0x7F),  # pulse to saw
+)
+
+
+def psg_scan():
+    """Each byte written on the clock its voice's scan reads it, and the clock after."""
+    a = A()
+    for c in (0, 1, 7, 8, 15):
+        base = 0x1F9C0 + 4 * c
+        for b, freq, vol, wav, probe in SCAN_BYTES:
+            read = 6 * c + b - 2
+            for off in range(read, read + (3 if read < 0 else 2)):
+                a.voice(c, freq, 0, wav)  # off: the phase starts from 0
+                a.wait(2)
+                a.vreg(c, 2, 0xC0 | vol)
+                a.w(0, (base + b) & 255); a.w(1, ((base + b) >> 8) & 255); a.w(2, (base + b) >> 16)
+                a.w_at(3, probe, off)
+                a.wait(8)
+        a.voice(c, 0, 0, 0)
+    return a
+
+
 def mix():
     # Under 16 FIFO bytes: see README, not covered.
     a = A(); a.voice(0, 0x0800, 0xFF, 0x40); a.voice(1, 0x0300, 0xFF, 0x80); a.w(0x1B, 0x3C)
@@ -248,6 +287,7 @@ SCRIPTS = {
     "pcm_flags": pcm_flags,
     "pcm_full": pcm_full,
     "mix": mix,
+    "psg_scan": psg_scan,
 }
 
 
@@ -302,7 +342,7 @@ def run(name, vvp, out_dir, header, cache=None):
                 left = None
             if level == 0:
                 start = t
-    want = sum(1 for k, _, _ in a.ops if k in (W, R))
+    want = sum(1 for k, _, _ in a.ops if k in (W, R, EX))
     if len(acc) != want:
         raise RuntimeError(f"{name}: {len(acc)} accesses captured, {want} expected")
     it = iter(acc)
@@ -323,7 +363,9 @@ def run(name, vvp, out_dir, header, cache=None):
                 continue
             ln = next(it)
             t = int(ln[-1])
-            if k == W:
+            if k == EX:
+                events.append((t, f"W {r:02x} {v[0]:02x} {t}\n"))
+            elif k == W:
                 if not safe(t + WRITE_DELAY):
                     raise RuntimeError(f"{name}: write at {t} lands in a scan")
                 events.append((t, f"W {r:02x} {v:02x} {t}\n"))
