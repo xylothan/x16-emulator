@@ -148,6 +148,16 @@ fetch_until(unsigned clocks)
 	return clocks == 0 || late(clocks) ? FX_END : (int)clocks;
 }
 
+// A flag read sees the FIFO 4 clocks before a write made at the same moment
+// lands (top.v:227, timed on the 49.0.6 netlist).
+#define PCM_READ_EARLY 4
+
+static int
+read_until(unsigned clocks)
+{
+	return clocks == 0 || late(clocks) ? FX_END : (int)clocks - PCM_READ_EARLY;
+}
+
 static void
 fifo_reset(void)
 {
@@ -200,7 +210,7 @@ uint8_t
 pcm_read_ctrl_at(unsigned clocks)
 {
 	struct fetch f = fs;
-	fetch_run(&f, fetch_until(clocks));
+	fetch_run(&f, read_until(clocks));
 	uint8_t result = ctrl;
 	if (f.cnt == PCM_FIFO_SIZE - 1) {
 		result |= 0x80;
@@ -269,7 +279,7 @@ bool
 pcm_is_fifo_almost_empty_at(unsigned clocks)
 {
 	struct fetch f = fs;
-	fetch_run(&f, fetch_until(clocks));
+	fetch_run(&f, read_until(clocks));
 	return f.cnt < 1024;
 }
 
@@ -283,7 +293,7 @@ bool
 pcm_is_fifo_empty_at(unsigned clocks)
 {
 	struct fetch f = fs;
-	fetch_run(&f, fetch_until(clocks));
+	fetch_run(&f, read_until(clocks));
 	return f.cnt == 0;
 }
 

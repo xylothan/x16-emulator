@@ -53,7 +53,6 @@ void timing_refresh_title(void) { }
 // x16/step's sound events (audio_events.c): never on here.
 bool audio_events_on = false;
 void audio_events_pcm_start(void) { }
-unsigned audio_vera_read_clocks(void) { return 0; }
 const char *(*timing_title_status)(void) = NULL;
 bool state_slots_hotkey(SDL_Keycode sym) { (void)sym; return false; }
 
@@ -114,3 +113,4 @@ void audio_render(void) { }
 // does not run.
 unsigned video_fixture_vera_clocks;
 unsigned audio_vera_clocks(void) { return video_fixture_vera_clocks; }
+unsigned audio_vera_read_clocks(void) { return video_fixture_vera_clocks; }

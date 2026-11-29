@@ -373,7 +373,8 @@ test_rate_written_before_the_render(void)
 	check_eq(pcm_read_rate(), 0u, "and the register reads as written");
 }
 
-// top.v:227: the flags are the FIFO as the fetch has left it.
+// top.v:227: the flags are the FIFO as the fetch has left it, 4 clocks
+// before a write made with the read would land (the 49.0.6 netlist).
 static void
 test_flags_read_during_the_fetch(void)
 {
@@ -383,10 +384,10 @@ test_flags_read_during_the_fetch(void)
 	pcm_write_rate(128);
 	fill(4, 0x10);
 	pcm_render(buf, 1);
-	check(!(pcm_read_ctrl_at(1) & 0x40), "the FIFO is not empty before the fetch's last read");
-	check(pcm_read_ctrl_at(2) & 0x40, "and is from the clock after it");
-	check(!(pcm_read_ctrl_at(1) & 0x40), "reading leaves the fetch where it was");
-	check(!pcm_is_fifo_empty_at(1) && pcm_is_fifo_empty_at(2), "the empty test agrees");
+	check(!(pcm_read_ctrl_at(5) & 0x40), "the FIFO is not empty before the fetch's last read");
+	check(pcm_read_ctrl_at(6) & 0x40, "and is from the clock after it");
+	check(!(pcm_read_ctrl_at(5) & 0x40), "reading leaves the fetch where it was");
+	check(!pcm_is_fifo_empty_at(5) && pcm_is_fifo_empty_at(6), "the empty test agrees");
 }
 
 // pcm.v:60    sr_accum_r <= 0;                       // and the sample registers

@@ -193,7 +193,7 @@ MUTATIONS = [
         "find": "hidden += f->late[i] > f->x;",
         "into": "hidden += f->late[i] >= f->x;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM fetch sees a write made during it a clock late",
@@ -202,7 +202,7 @@ MUTATIONS = [
         "find": "fetch_run(&fs, fetch_until(clocks));\n\tif (fs.cnt < PCM_FIFO_SIZE - 1) {",
         "into": "fetch_run(&fs, fetch_until(clocks) + 1);\n\tif (fs.cnt < PCM_FIFO_SIZE - 1) {",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM mode is seen with the FIFO, not a clock before",
@@ -211,7 +211,7 @@ MUTATIONS = [
         "find": "fetch_run(&fs, until - 1);\n\tctrl = val & 0x3F;",
         "into": "fetch_run(&fs, until);\n\tctrl = val & 0x3F;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM rate written just before a render reaches its step",
@@ -220,7 +220,7 @@ MUTATIONS = [
         "find": "if (late(clocks)) {\n\t\trate_late = true;",
         "into": "if (0) {\n\t\trate_late = true;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM late window starts a clock early",
@@ -229,7 +229,7 @@ MUTATIONS = [
         "find": "return clocks > PCM_FIFO_LATE;",
         "into": "return clocks >= PCM_FIFO_LATE;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM drops the clocks of writes made before the render",
@@ -238,7 +238,7 @@ MUTATIONS = [
         "find": "fs.late[fs.late_n++] = (int8_t)((int)clocks - 512);",
         "into": "(void)0;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM fetch starts on the render, not 2 clocks before",
@@ -247,16 +247,25 @@ MUTATIONS = [
         "find": "#define FX_START (-2)",
         "into": "#define FX_START (-1)",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM flag reads run the fetch to its end",
         "file": "src/vera_pcm.c",
-        # top.v:227
-        "find": "fetch_run(&f, fetch_until(clocks));\n\tuint8_t result = ctrl;",
+        # top.v:227, timed on the 49.0.6 netlist
+        "find": "fetch_run(&f, read_until(clocks));\n\tuint8_t result = ctrl;",
         "into": "fetch_run(&f, FX_END);\n\tuint8_t result = ctrl;",
         "count": 1,
-        "caught_by": ["vera_pcm"],
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM flag reads see the FIFO when a write would land",
+        "file": "src/vera_pcm.c",
+        # top.v:227, timed on the 49.0.6 netlist
+        "find": "return clocks == 0 || late(clocks) ? FX_END : (int)clocks - PCM_READ_EARLY;",
+        "into": "return clocks == 0 || late(clocks) ? FX_END : (int)clocks;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
     },
     {
         "name": "PCM state saves the fetch as finished",
