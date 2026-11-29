@@ -211,6 +211,19 @@ static sprite_write_t sprite_log[FETCH_LOG_MAX];
 static uint16_t       sprite_log_n;
 #define FETCH_NONE 0xFFFF
 static uint16_t       fetched_y = FETCH_NONE;
+// The clocks of this line, as render_time_r, on which the CPU's data port holds
+// VRAM: it outranks every renderer (vram_if.v:124-127).
+static uint8_t        port_bus[VGA_SCAN_WIDTH];
+static bool           port_bus_any;
+
+static void
+port_bus_clear(void)
+{
+	if (port_bus_any) {
+		memset(port_bus, 0, sizeof port_bus);
+		port_bus_any = false;
+	}
+}
 
 // layer_renderer.v, one clock at a time: the line renderer state machine and
 // the pixel renderer it feeds.
@@ -1354,6 +1367,7 @@ video_reset_layer_pipeline(void)
 	fetch_log_n    = 0;
 	fetch_log_lost = false;
 	sprite_log_n   = 0;
+	port_bus_clear();
 	fetched_y      = FETCH_NONE;
 	memset(layer_fsm, 0, sizeof(layer_fsm));
 }
@@ -1680,8 +1694,8 @@ render_sprite_line(const uint16_t y)
 	// That overlap is why `t` and `render_free_at` are tracked separately;
 	// charging all 128 lookups serially would drop sprites the hardware draws.
 	//
-	// Known divergence: the CPU's data port outranks every renderer for VRAM
-	// (vram_if.v:124-127) and is not counted against sprite fetches here.
+	// The CPU's data port outranks every renderer for VRAM (vram_if.v:124-127);
+	// port_bus holds the clocks it took.
 	const bool trace = sprite_trace_active;
 	uint16_t   traced_evaluated = 0;
 	uint16_t   traced_drawn     = 0;
@@ -1769,10 +1783,10 @@ render_sprite_line(const uint16_t y)
 		}
 
 		// The line renderer's clock. STATE_WAIT_FETCH raises its strobe at rt
-		// and is granted on the first clock no layer asks (vram_if.v:124-138);
-		// the ack is registered (:142-146), so STATE_RENDER starts two clocks
-		// after the grant and draws one pixel a clock. Pixels hanging off the
-		// side cost the same (:365-367).
+		// and is granted on the first clock neither the CPU nor a layer asks
+		// (vram_if.v:124-138); the ack is registered (:142-146), so
+		// STATE_RENDER starts two clocks after the grant and draws one pixel a
+		// clock. Pixels hanging off the side cost the same (:365-367).
 		uint32_t rt        = t + 1;
 		bool     truncated = false;
 		uint16_t sx        = 0;
@@ -1782,7 +1796,7 @@ render_sprite_line(const uint16_t y)
 				if (!taken) {
 					taken = layer_bus_schedule();
 				}
-				while (rt < SPRITE_RENDER_TIME && taken[rt]) {
+				while (rt < SPRITE_RENDER_TIME && (taken[rt] || port_bus[rt])) {
 					rt++;
 				}
 				rt += 2;
@@ -2350,6 +2364,27 @@ fetch_note(uint8_t reg, uint8_t value)
 	}
 }
 
+// A data port access made now holds VRAM for n clocks from the clock `first`
+// after its own: a write the next clock (addr_data.v:658-690), and the
+// fetch-ahead the address change sets off the clock after (:947-965). Clock 0
+// is render_time_r PORT_BUS_LEAD after the access's dot, as measured for
+// writes on the 49.0.6 netlist. One at dot 0 or 1 falls after the last grant of
+// the line before (vram_if.v:124-138). The debugger's accesses take no clocks.
+#define PORT_BUS_LEAD (-2)
+static void
+note_port_bus(int first, int n)
+{
+	if (debug_port_write) {
+		return;
+	}
+	for (int c = write_dot() + PORT_BUS_LEAD + first; n > 0; n--, c++) {
+		if (c >= 0 && c < (int)sizeof port_bus) {
+			port_bus[c]  = 1;
+			port_bus_any = true;
+		}
+	}
+}
+
 static uint32_t
 vram_word(uint16_t addr)
 {
@@ -2626,10 +2661,12 @@ layer_fsm_settle(struct layer_fetch *s, bool enabled)
 // Both layer renderers through the line, clock by clock, replaying the writes
 // made during it. render_start rises at dot 1 (composer.v:147-162) and the
 // next one ends the line. taken[j] is set when a layer asks for VRAM at
-// render_time_r j, the clock after dot j + 1.
-static void
+// render_time_r j, the clock after dot j + 1. cpu, when given, is port_bus.
+// Returns the clock the renderers settled on, past VGA_SCAN_WIDTH if they never
+// did.
+static int
 layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_WIDTH],
-           uint8_t (*lb_next)[SCREEN_WIDTH], uint8_t *taken)
+           uint8_t (*lb_next)[SCREEN_WIDTH], uint8_t *taken, const uint8_t *cpu_bus)
 {
 	uint8_t r[2][7];
 	memcpy(r, fetch_reg_layer, sizeof r);
@@ -2641,7 +2678,8 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 	if (taken) {
 		memset(taken, 0, SPRITE_RENDER_TIME + 1);
 	}
-	for (int c = 0; c <= VGA_SCAN_WIDTH; c++) {
+	int c = 0;
+	for (; c <= VGA_SCAN_WIDTH; c++) {
 		for (; k < fetch_log_n && fetch_log[k].dot <= c; k++) {
 			const fetch_write_t *e = &fetch_log[k];
 			if (e->reg < FL_DC_VIDEO) {
@@ -2667,6 +2705,7 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 		// The read returns what was at the address the clock it was granted.
 		const bool     req0  = s[0].strobe && !s[0].ack && (dc & 0x10);
 		const bool     req1  = s[1].strobe && !s[1].ack && (dc & 0x20);
+		const bool     cpu   = cpu_bus && c >= 2 && cpu_bus[c - 2];
 		const uint16_t addr0 = s[0].bus_addr, addr1 = s[1].bus_addr;
 		// Indexed by sprite_renderer.v's render_time_r, two clocks behind c.
 		if (taken && c >= 2 && c - 2 <= SPRITE_RENDER_TIME) {
@@ -2677,29 +2716,32 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 		uint8_t(*lb)[SCREEN_WIDTH] = c >= VGA_SCAN_WIDTH - 1 ? lb_next : lb_this;
 		layer_fetch_clock(&s[0], &d[0], c == 1, lb[0]);
 		layer_fetch_clock(&s[1], &d[1], c == 1, lb[1]);
-		s[0].ack = req0;
-		s[1].ack = req1 && !req0;
+		s[0].ack = req0 && !cpu;
+		s[1].ack = req1 && !req0 && !cpu;
 		if (s[0].ack) s[0].ack_addr = addr0;
 		if (s[1].ack) s[1].ack_addr = addr1;
 	}
+	return c;
 }
 
 static void
 fetch_layers_timed(uint16_t line_idx)
 {
-	layers_run(line_idx, layer_fsm, layer_line, layer_lb[line_buf_sel ^ 1], NULL);
+	layers_run(line_idx, layer_fsm, layer_line, layer_lb[line_buf_sel ^ 1], NULL,
+	           port_bus_any ? port_bus : NULL);
 }
 
-// The clocks of this line on which a layer holds VRAM, which the sprite
-// renderer, last in vram_if.v:124-138, waits out. Timing does not depend on
-// line_idx or on VRAM, so a line that starts settled, with no writes during
-// it and the layer registers of the last one, reuses its answer.
+// The clocks of this line on which a layer asks for VRAM without the CPU, and
+// the clock the layers settle on. Timing does not depend on line_idx or on
+// VRAM, so a line that starts settled, with no writes during it and the layer
+// registers of the last one, reuses its answer.
 static uint8_t layer_bus_taken[SPRITE_RENDER_TIME + 1];
+static int     layer_bus_settle;
 static uint8_t layer_bus_key[2 * 7 + 1];
 static bool    layer_bus_valid;
 
-static const uint8_t *
-layer_bus_schedule(void)
+static void
+layer_bus_base(void)
 {
 	uint8_t key[sizeof layer_bus_key];
 	memcpy(key, fetch_reg_layer, 2 * 7);
@@ -2711,19 +2753,69 @@ layer_bus_schedule(void)
 		cacheable = memcmp(&settled, &layer_fsm[l], sizeof settled) == 0;
 	}
 	if (cacheable && layer_bus_valid && memcmp(key, layer_bus_key, sizeof key) == 0) {
-		return layer_bus_taken;
+		return;
 	}
 	if (!(key[2 * 7]) && fetch_log_n == 0) {
 		memset(layer_bus_taken, 0, sizeof layer_bus_taken);
+		layer_bus_settle = 0;
 	} else {
 		static uint8_t     scratch[2][2][SCREEN_WIDTH];
 		struct layer_fetch s[2];
 		memcpy(s, layer_fsm, sizeof s);
-		layers_run(0, s, scratch[0], scratch[1], layer_bus_taken);
+		layer_bus_settle = layers_run(0, s, scratch[0], scratch[1], layer_bus_taken, NULL);
 	}
 	layer_bus_valid = cacheable;
 	memcpy(layer_bus_key, key, sizeof key);
-	return layer_bus_taken;
+}
+
+// A layer's ack needs a clock the CPU leaves free (vram_if.v:124-138). Taking
+// none a layer asks for, the CPU changes nothing.
+static bool
+layer_bus_cpu_collides(void)
+{
+	if (!port_bus_any) {
+		return false;
+	}
+	for (int j = 0; j <= SPRITE_RENDER_TIME; j++) {
+		if (port_bus[j] && layer_bus_taken[j]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// The clocks a layer holds VRAM, which the sprite renderer, last in
+// vram_if.v:124-138, waits out.
+static const uint8_t *
+layer_bus_schedule(void)
+{
+	layer_bus_base();
+	if (!layer_bus_cpu_collides()) {
+		return layer_bus_taken;
+	}
+	static uint8_t     taken[SPRITE_RENDER_TIME + 1];
+	static uint8_t     scratch[2][2][SCREEN_WIDTH];
+	struct layer_fetch s[2];
+	memcpy(s, layer_fsm, sizeof s);
+	layers_run(0, s, scratch[0], scratch[1], taken, port_bus);
+	return taken;
+}
+
+// Whether the CPU can have moved a layer's pixels: past dot 798 they go to the
+// next line's buffer (layers_run). Each clock it takes delays the layers by
+// at most two, one each.
+static bool
+layer_bus_cpu_late(void)
+{
+	layer_bus_base();
+	if (!layer_bus_cpu_collides()) {
+		return false;
+	}
+	int n = 0;
+	for (int j = 0; j < VGA_SCAN_WIDTH; j++) {
+		n += port_bus[j];
+	}
+	return layer_bus_settle + 2 * n >= VGA_SCAN_WIDTH - 1;
 }
 
 // Sprite attributes as slot i read them at dot d, undoing later writes.
@@ -2767,6 +2859,7 @@ fetch_line(uint16_t y, bool timed)
 		fetch_log_n    = 0;
 		fetch_log_lost = false;
 		sprite_log_n   = 0;
+		port_bus_clear();
 	}
 	fetched_y = y;
 
@@ -2893,7 +2986,7 @@ fetch_line(uint16_t y, bool timed)
 				layer_fsm_settle(&layer_fsm[0], dc_video & 0x10);
 				layer_fsm_settle(&layer_fsm[1], dc_video & 0x20);
 			} else if (timed && !fetch_log_lost &&
-			           (layers_written || layer_fsm_unfinished(&layer_fsm[0]) ||
+			           (layers_written || layer_bus_cpu_late() || layer_fsm_unfinished(&layer_fsm[0]) ||
 			            layer_fsm_unfinished(&layer_fsm[1]))) {
 				fetch_layers_timed(eff_y);
 			} else {
@@ -2927,6 +3020,7 @@ fetch_line(uint16_t y, bool timed)
 	fetch_log_n    = 0;
 	fetch_log_lost = false;
 	sprite_log_n   = 0;
+	port_bus_clear();
 }
 
 // Compose line y up to pixel scan_pos_x, exclusive.
@@ -3558,7 +3652,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		SS_BLOCK(fetch_reg_layer);
 		SS_BLOCK(fetch_reg_comp);
 		if (w) {
-			ss_put_u8(w, fetch_log_lost || fetch_log_n || sprite_log_n);
+			ss_put_u8(w, fetch_log_lost || fetch_log_n || sprite_log_n || port_bus_any);
 		} else {
 			fetch_log_lost = ss_get_u8(r) != 0;
 		}
@@ -3601,6 +3695,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		if (r) {
 			fetch_log_n  = 0;
 			sprite_log_n = 0;
+			port_bus_clear();
 		}
 	} else {
 		memcpy(fetch_reg_layer, reg_layer, sizeof(fetch_reg_layer));
@@ -3612,6 +3707,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		fetch_log_n    = 0;
 		fetch_log_lost = false;
 		sprite_log_n   = 0;
+		port_bus_clear();
 		fetched_y      = FETCH_NONE;
 		memset(layer_fsm, 0, sizeof(layer_fsm));
 		memset(sprite_edge_mask, 0, sizeof(sprite_edge_mask));
@@ -5183,6 +5279,8 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 			// which matters: opening a memory view must not change the number
 			// the developer is trying to read.
 			note_port_traffic(false, 1);
+			// A read sets off only the fetch-ahead (addr_data.v:549-552, 893-896).
+			note_port_bus(1, reg == 4 && fx_addr1_mode == 3 ? 2 : 1);
 
 			if (reg == 4 && fx_addr1_mode == 3) {
 				// Affine mode translates through the tile map first, so this
@@ -5320,10 +5418,12 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 				if (fx_16bit_hop && io_addrsel == 1)
 					fx_16bit_hop_align = value & 3;
 			}
+			note_port_bus(1, 1);
 			io_rddata[io_addrsel] = video_space_read(io_addr[io_addrsel]);
 			break;
 		case 0x01:
 			io_addr[io_addrsel] = (io_addr[io_addrsel] & 0x100ff) | (value << 8);
+			note_port_bus(1, 1);
 			io_rddata[io_addrsel] = video_space_read(io_addr[io_addrsel]);
 			break;
 		case 0x02:
@@ -5331,6 +5431,7 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 			fx_nibble_bit[io_addrsel] = (value >> 1) & 0x1;
 			fx_nibble_incr[io_addrsel] = (value >> 2) & 0x1;
 			io_inc[io_addrsel]  = value >> 3;
+			note_port_bus(1, 1);
 			io_rddata[io_addrsel] = video_space_read(io_addr[io_addrsel]);
 			break;
 		case 0x03:
@@ -5340,6 +5441,8 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 				// Still a guest byte through the port reaching VRAM, even
 				// though it takes its own path out of this switch below.
 				note_port_traffic(true, 1);
+				// The poke sets off no fetch-ahead (addr_data.v:886-891).
+				note_port_bus(0, 1);
 				uint8_t mask = value >> 6;
 				switch (mask) {
 					case 0x00:
@@ -5364,6 +5467,7 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 			if (enable_midline)
 				video_step(MHZ, 0, true); // potential midline raster effect
 			bool nibble = fx_nibble_bit[reg - 3];
+			note_port_bus(0, reg == 4 && fx_addr1_mode == 3 ? 3 : 2);
 			uint32_t address = get_and_inc_address(reg - 3, true);
 			vram_watch_port = reg - 3;
 			if (log_video) {

@@ -1209,6 +1209,21 @@ if(TARGET vera_accuracy_test)
     set_tests_properties(vera_accuracy PROPERTIES TIMEOUT 900)
 endif()
 
+# Includes video.c to see the clocks each data port access takes.
+x16_add_test(vera_port_bus NEEDS_SDL
+    SOURCES tests/test_vera_port_bus.c tests/support/video_fixture.c tests/support/harness.c
+            ${VERA_ACCURACY_SOURCES})
+
+if(TARGET vera_port_bus_test)
+    target_include_directories(vera_port_bus_test PRIVATE src/extern/include)
+    if(TARGET SDL2::SDL2)
+        target_link_libraries(vera_port_bus_test PRIVATE SDL2::SDL2)
+    endif()
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(vera_port_bus_test PRIVATE m)
+    endif()
+endif()
+
 # YM2151 bus vectors from Nuked-OPM, a model derived from the die.
 x16_add_test(ym_accuracy
     SOURCES tests/accuracy/ym_accuracy.c src/ymglue.cpp src/extern/ymfm/src/ymfm_opm.cpp)

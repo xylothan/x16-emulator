@@ -232,6 +232,13 @@ bus_coll_vstop_r257.vec
 bus_coll_window_low.vec
 bus_coll_window_out.vec
 budget_scaled_mixed.vec
+port_sprites_write.vec
+port_sprites_write_late.vec
+port_sprites_write_mid.vec
+port_sprites_addr.vec
+port_sprites_write_layer.vec
+port_sprites_write_layer1.vec
+port_layers_dense.vec
 bus_timed_collision.vec
 audio_mix.vec
 audio_pcm_flags.vec
