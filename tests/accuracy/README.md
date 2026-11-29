@@ -8,7 +8,11 @@ or a published specification, never from the emulator.
 `vera/<version>/` holds one directory per release.
 
 - `scene` vectors render a VGA frame and store one CRC-32 per line. `mid` lines
-  are writes made while the frame is drawn.
+  are writes made while the frame is drawn. In `port_sprites_*`, one data port
+  access a line lands on a stepped dot while sprites run the line out of
+  render time; the CPU holds VRAM a clock for a write and a clock for the
+  fetch-ahead after it. `port_layers_dense` makes one every 10 dots under both
+  layers at 8bpp.
 - `bus` vectors replay register writes and check every read. After a `v` line,
   writes, reads and IRQ pin samples (`W`, `R`, `I`) carry T, the clock count
   since the VSYNC pin last rose (dot 4 of line 492). A write takes effect 3
@@ -143,7 +147,8 @@ the KERNAL's `fat32/sdcard.s` records of real cards.
 ## Not covered
 
 - NTSC, RGB, interlaced and 240p output
-- Sprite fetches delayed by CPU data port accesses
+- Data port reads mid-frame, which the test bench cannot make, and port
+  accesses in the FX address modes, against sprite and layer fetches
 - Sprite buffer entries 640 and 641 when sprites are armed outside vertical blank
 - Sprite buffer entries 640 and 641 under the pixel on the last render clock
 - PCM volume writes in the clocks a render's fetch takes, and reads of the

@@ -641,4 +641,130 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["vera_catch_up"],
     },
+    {
+        "name": "VERA sprite fetches ignore the CPU's clocks",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "while (rt < SPRITE_RENDER_TIME && (taken[rt] || port_bus[rt])) {",
+        "into": "while (rt < SPRITE_RENDER_TIME && taken[rt]) {",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA layer 0 is granted over the CPU",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "s[0].ack = req0 && !cpu;",
+        "into": "s[0].ack = req0;",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA layer 1 is granted over the CPU",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "s[1].ack = req1 && !req0 && !cpu;",
+        "into": "s[1].ack = req1 && !req0;",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA port clocks land a clock late",
+        "file": "src/video.c",
+        # timed on the 49.0.6 netlist
+        "find": "#define PORT_BUS_LEAD (-2)",
+        "into": "#define PORT_BUS_LEAD (-1)",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA port clocks land a clock early",
+        "file": "src/video.c",
+        # timed on the 49.0.6 netlist
+        "find": "#define PORT_BUS_LEAD (-2)",
+        "into": "#define PORT_BUS_LEAD (-3)",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA data port writes skip the fetch-ahead",
+        "file": "src/video.c",
+        # addr_data.v:947-965
+        "find": "note_port_bus(0, reg == 4 && fx_addr1_mode == 3 ? 3 : 2);",
+        "into": "note_port_bus(0, reg == 4 && fx_addr1_mode == 3 ? 3 : 1);",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA ADDR_L writes take no clocks",
+        "file": "src/video.c",
+        # addr_data.v:549-552, 947-965
+        "find": "\t\t\tnote_port_bus(1, 1);\n\t\t\tio_rddata[io_addrsel] = video_space_read(io_addr[io_addrsel]);\n\t\t\tbreak;\n\t\tcase 0x01:",
+        "into": "\t\t\tio_rddata[io_addrsel] = video_space_read(io_addr[io_addrsel]);\n\t\t\tbreak;\n\t\tcase 0x01:",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA port clocks carry into the next line",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "\tsprite_log_n   = 0;\n\tport_bus_clear();\n}",
+        "into": "\tsprite_log_n   = 0;\n}",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA layer schedule ignores the CPU's collisions",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "layer_bus_base();\n\tif (!layer_bus_cpu_collides()) {\n\t\treturn layer_bus_taken;",
+        "into": "layer_bus_base();\n\tif (true) {\n\t\treturn layer_bus_taken;",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA layer lateness ignores the CPU's clocks",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "return layer_bus_settle + 2 * n >= VGA_SCAN_WIDTH - 1;",
+        "into": "return layer_bus_settle >= VGA_SCAN_WIDTH - 1;",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA layers render untimed under port accesses",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "(layers_written || layer_bus_cpu_late() || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "into": "(layers_written || (false && layer_bus_cpu_late()) || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA debugger port accesses take clocks",
+        "file": "src/video.c",
+        # addr_data.v:658-690
+        "find": "\tif (debug_port_write) {\n\t\treturn;\n\t}\n\tfor (int c = write_dot()",
+        "into": "\tfor (int c = write_dot()",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA DATA1 reads fetch ahead in every mode",
+        "file": "src/video.c",
+        # addr_data.v:893-896
+        "find": "if (reg == 3 || fx_addr1_mode == 0) {\n\t\t\t\tnote_port_bus(1, 1);",
+        "into": "if (true) {\n\t\t\t\tnote_port_bus(1, 1);",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA 2-bit pokes fetch ahead",
+        "file": "src/video.c",
+        # addr_data.v:886-891
+        "find": "note_port_bus(0, 1);\n\t\t\t\tuint8_t mask",
+        "into": "note_port_bus(0, 2);\n\t\t\t\tuint8_t mask",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
 ]

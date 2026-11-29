@@ -52,6 +52,8 @@ def build_ops(seed, c):
     ops = []
     w = lambda a, v: ops.append((a, v & 255))
 
+    for a, v in c.get("pre", ()):
+        w(a, v)
     w(5, 0); w(0, 0); w(1, 0xFA); w(2, 0x11)
     for _ in range(256):
         v = r.getrandbits(12)
@@ -212,7 +214,29 @@ def scenes():
     for name, cfg in layers.items():
         s[f"budget_{name}_narrow"] = dict(narrow, **cfg)
         s[f"budget_{name}_mixed"] = dict(mixed, **cfg)
+    # One data port access a line, at a dot that steps along it, against a
+    # sprite line cut by render time: the CPU outranks the renderers
+    # (vram_if.v:124-127), a write and the fetch-ahead after it holding VRAM a
+    # clock each (addr_data.v:658-690, 947-965).
+    for name, x0, reg, val, extra in (("write", 0, 3, 0x55, {}), ("write_late", 736, 3, 0x55, {}),
+                                      ("write_mid", 380, 3, 0x55, {}), ("addr", 0, 0, 0x00, {}),
+                                      ("write_layer", 0, 3, 0x55, dict(l0=dict(depth=2, scroll=1))),
+                                      ("write_layer1", 0, 3, 0x55, dict(l1=dict(depth=2, scroll=1)))):
+        s[f"port_sprites_{name}"] = dict(port_scene(x0, reg, val), **extra)
+    # An ADDR_L write every 10 dots on lines 99-139, under both layers at 8bpp.
+    dense = port_scene(0, 0, 0x00)
+    dense["mid"] = dense["mid"][:3] + [(y, x, 0, 0x00) for y in range(99, 140) for x in range(3, 800, 10)]
+    s["port_layers_dense"] = dict(dense, l0=dict(depth=3, scroll=1), l1=dict(bitmap=1, depth=3))
     return s
+
+
+def port_scene(x0, reg, val):
+    addr = 0x08000
+    spr = lambda x, pal: (addr >> 5 & 255, addr >> 13, x & 255, x >> 8, 100, 0, 3 << 2, 0xF0 | pal)
+    fill = [(5, 0), (0, addr & 255), (1, addr >> 8 & 255), (2, 0x10 | addr >> 16)] + [(3, 0x11)] * 2048
+    mid = [(2, 100, 0, 0x00), (2, 130, 1, 0x00), (2, 160, 2, 0x11)]
+    mid += [(y, (x0 + y - 99) % LINE, reg, val) for y in range(99, 163)]
+    return dict(pre=fill, sprite_list=[spr(20, 1)] * 9 + [spr(400, 2)], border=0, mid=mid)
 
 
 def line_crcs(pixels):
