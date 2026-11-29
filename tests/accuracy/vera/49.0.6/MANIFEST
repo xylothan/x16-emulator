@@ -242,6 +242,7 @@ audio_pcm_mono16.vec
 audio_pcm_mono8.vec
 audio_pcm_partial.vec
 audio_pcm_rates.vec
+audio_pcm_scan.vec
 audio_pcm_stereo16.vec
 audio_pcm_stereo8.vec
 audio_pcm_volumes.vec

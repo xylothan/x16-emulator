@@ -285,6 +285,110 @@ test_debug_peek_consumes_nothing(void)
 	         "an offset at the end of the queue returns nothing");
 }
 
+// pcm.v:110-169: the fetch checks the FIFO a clock at a time, from 2 clocks
+// before the render; a write is seen from the clock it lands.
+static int16_t
+mono8_after_write_at(unsigned clocks)
+{
+	int16_t buf[2 * 2];
+	pcm_reset();
+	pcm_write_ctrl(0x0F);
+	pcm_write_rate(128);
+	pcm_write_fifo(0x40);
+	pcm_write_fifo_at(0x77, clocks);
+	pcm_render(buf, 2);
+	return buf[2];
+}
+
+static void
+stereo16_after_write_at(unsigned clocks, int16_t *lr)
+{
+	int16_t buf[2 * 2];
+	pcm_reset();
+	pcm_write_ctrl(0x3F);
+	pcm_write_rate(128);
+	fill(8, 0x10);
+	pcm_render(buf, 2);
+	pcm_write_fifo_at(0x77, clocks);
+	pcm_render(lr, 1);
+}
+
+static void
+test_writes_during_the_fetch(void)
+{
+	check(mono8_after_write_at(511) == 0x4000, "a write 1 clock before the last check completes the sample");
+	check(mono8_after_write_at(512) == 0, "a write on the render's clock does not");
+
+	int16_t lr[2];
+	stereo16_after_write_at(2, lr);
+	check(lr[0] == 0x1514 && lr[1] == 0x1716, "a write by the fourth byte's check completes a 16-bit stereo sample");
+	stereo16_after_write_at(3, lr);
+	check(lr[0] == 0x1110 && lr[1] == 0x1312, "one a clock later keeps the last sample");
+	stereo16_after_write_at(4, lr);
+	check(lr[0] == 0 && lr[1] == 0, "and one after that lets the empty FIFO zero it");
+}
+
+// top.v:474-477: AUDIO_CTRL's mode is seen a clock before a FIFO write would be.
+static int16_t
+mono8_switched_to_16_at(unsigned clocks)
+{
+	int16_t buf[2 * 2];
+	pcm_reset();
+	pcm_write_ctrl(0x0F);
+	pcm_write_rate(128);
+	fill(8, 0x10);
+	pcm_render(buf, 2);
+	pcm_write_ctrl_at(0x2F, clocks);
+	pcm_render(buf, 1);
+	return buf[0];
+}
+
+static void
+test_mode_written_during_the_fetch(void)
+{
+	check(mono8_switched_to_16_at(1) == 0x0011, "16-bit by the end of an 8-bit fetch gives its byte as 16 bits");
+	check(mono8_switched_to_16_at(2) == 0x1100, "a clock later the sample stays 8-bit");
+}
+
+// pcm.v:62-71: the rate steps the accumulator 3 clocks before the render.
+static unsigned
+bytes_left_after_rate_at(unsigned clocks)
+{
+	int16_t buf[2 * 3];
+	pcm_reset();
+	pcm_write_ctrl(0x0F);
+	pcm_write_rate(128);
+	fill(8, 0x10);
+	pcm_render(buf, 1);
+	pcm_write_rate_at(0, clocks);
+	pcm_render(buf, 2);
+	return state().fifo_cnt;
+}
+
+static void
+test_rate_written_before_the_render(void)
+{
+	check_eq(bytes_left_after_rate_at(510), 7u, "a rate 2 clocks before the render stops its fetch");
+	check_eq(bytes_left_after_rate_at(511), 6u, "1 clock before, the render still fetches");
+	check_eq(pcm_read_rate(), 0u, "and the register reads as written");
+}
+
+// top.v:227: the flags are the FIFO as the fetch has left it.
+static void
+test_flags_read_during_the_fetch(void)
+{
+	int16_t buf[2];
+	pcm_reset();
+	pcm_write_ctrl(0x3F);
+	pcm_write_rate(128);
+	fill(4, 0x10);
+	pcm_render(buf, 1);
+	check(!(pcm_read_ctrl_at(1) & 0x40), "the FIFO is not empty before the fetch's last read");
+	check(pcm_read_ctrl_at(2) & 0x40, "and is from the clock after it");
+	check(!(pcm_read_ctrl_at(1) & 0x40), "reading leaves the fetch where it was");
+	check(!pcm_is_fifo_empty_at(1) && pcm_is_fifo_empty_at(2), "the empty test agrees");
+}
+
 // pcm.v:60    sr_accum_r <= 0;                       // and the sample registers
 // pcm.v:160   right_output_next = mode_stereo ? right_sample : left_sample;
 //
@@ -321,5 +425,9 @@ main(void)
 	test_pointers_wrap_within_the_ring();
 	test_debug_peek_consumes_nothing();
 	test_empty_fifo_renders_silence();
+	test_writes_during_the_fetch();
+	test_mode_written_during_the_fetch();
+	test_rate_written_before_the_render();
+	test_flags_read_during_the_fetch();
 	return x16_test_summary("vera_pcm");
 }

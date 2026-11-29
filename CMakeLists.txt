@@ -754,6 +754,9 @@ x16_add_test(savestate
 x16_add_test(psg_state
     SOURCES tests/test_psg_state.c src/vera_psg.c)
 
+x16_add_test(pcm_state
+    SOURCES tests/test_pcm_state.c src/vera_pcm.c)
+
 # code_map.c leans on only disasm(), dbg_info and two core symbols, so the test
 # supplies its own memory and register file rather than linking the emulator
 # core. disasm.c still includes SDL headers, and the generated cpu/mnemonics.h.

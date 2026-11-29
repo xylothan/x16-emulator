@@ -417,6 +417,15 @@ audio_vera_clocks(void)
 	return 1 + (unsigned)(((uint64_t)frac * 512) >> SAMP_POS_FRAC_BITS);
 }
 
+unsigned
+audio_vera_read_clocks(void)
+{
+	if (audio_running() && (vera_samp_pos_hd >> SAMP_POS_FRAC_BITS) != vera_samp_pos_wr) {
+		return 512;
+	}
+	return audio_vera_clocks();
+}
+
 void
 audio_render()
 {

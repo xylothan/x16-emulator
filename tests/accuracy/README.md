@@ -20,6 +20,8 @@ or a published specification, never from the emulator.
   except in `psg_scan`: its writes land on the clock the scan reads their
   byte, 6c + b - 2 clocks after the render reads its registers, and the clock
   after.
+  `pcm_scan` likewise writes on the clocks the PCM fetch takes: from 2 before
+  that point, a byte a clock.
 - Each file names its oracle: VERA version and bitstream SHA-256.
 
 Vectors are captured through the package pins of a gate-level netlist decoded
@@ -143,7 +145,8 @@ the KERNAL's `fat32/sdcard.s` records of real cards.
 - Sprite fetches delayed by CPU data port accesses
 - Sprite buffer entries 640 and 641 when sprites are armed outside vertical blank
 - Sprite buffer entries 640 and 641 under the pixel on the last render clock
-- Writes while the PCM FIFO is being read
+- PCM volume writes, and reads of the FIFO flags, in the clocks a render's
+  fetch takes
 - PSG voices while the PCM FIFO holds 16 bytes or more. The two RAMs' write
   addresses share upper bits in the decoded netlist.
 - The DAC's 48 kHz output rate: 6 frames per 3125 clocks, against one render per 512

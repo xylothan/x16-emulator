@@ -28,5 +28,8 @@ void audio_render();
 // After audio_render(): VERA clocks (1-512) since VERA's last render, or 0
 // when the sound chips are not running.
 unsigned audio_vera_clocks(void);
+// Without audio_render(): the same while VERA is rendered up to now, else 512,
+// after the last render's fetch.
+unsigned audio_vera_read_clocks(void);
 
 void audio_usage(void);
