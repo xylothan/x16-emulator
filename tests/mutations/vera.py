@@ -428,8 +428,8 @@ MUTATIONS = [
         "name": "VERA sprite fetch ignores layer requests",
         "file": "src/video.c",
         # vram_if.v:124-138: sprites are granted VRAM last.
-        "find": "while (rt < SPRITE_RENDER_TIME && taken[rt]) {",
-        "into": "while (rt < SPRITE_RENDER_TIME && taken[rt] && rt < 1) {",
+        "find": "while (rt < SPRITE_RENDER_TIME && (taken[rt] || port_bus[rt])) {",
+        "into": "while (rt < SPRITE_RENDER_TIME && ((taken[rt] && rt < 1) || port_bus[rt])) {",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -480,8 +480,8 @@ MUTATIONS = [
         "name": "VERA layer 1 wins VRAM arbitration",
         "file": "src/video.c",
         # vram_if.v:133-158: interface 1 (layer 0) before interface 2 (layer 1).
-        "find": "s[1].ack = req1 && !req0;",
-        "into": "s[1].ack = req1;",
+        "find": "s[1].ack = req1 && !req0 && !cpu;",
+        "into": "s[1].ack = req1 && !cpu;",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
