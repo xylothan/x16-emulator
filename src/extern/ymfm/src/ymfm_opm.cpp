@@ -591,9 +591,13 @@ void opm_registers::cache_operator_data(uint32_t choffs, uint32_t opoffs, opdata
 	if (cache.multiple == 0)
 		cache.multiple = 1;
 
+	// PMS as read at the operator's slot, which the phase takes with the
+	// rest of this cache
+	cache.pm_sens = ch_lfo_pm_sens_at(choffs, opoffs);
+
 	// phase step, or PHASE_STEP_DYNAMIC if PM is active; this depends on
-	// block_freq, detune, and multiple, so compute it after we've done those
-	if (ch_lfo_pm_sens_at(choffs, opoffs) == 0)
+	// block_freq, detune, multiple and pm_sens, so compute it after those
+	if (cache.pm_sens == 0)
 		cache.phase_step = compute_phase_step(choffs, opoffs, cache, 0);
 	else
 		cache.phase_step = opdata_cache::PHASE_STEP_DYNAMIC;
@@ -720,7 +724,7 @@ uint32_t opm_registers::compute_phase_step(uint32_t choffs, uint32_t opoffs, opd
 	// whatever the latch still holds
 	// (the LFO has moved its window past this sample's already)
 	uint32_t pm = (m_lfo_depth[(m_lfo.window - 1) & 7].pm[1] != 0) ? bitfield(lfo_raw_pm, (opoffs >= 23) ? 8 : 0, 8) : 0;
-	code = opm_apply_pm(code, pm, ch_lfo_pm_sens_at(choffs, opoffs));
+	code = opm_apply_pm(code, pm, cache.pm_sens);
 	code = opm_apply_dt2(code, bitfield(cache.detune, 3, 2));
 
 	// DT1 is chosen by the block and note group the code has reached
