@@ -302,7 +302,10 @@ run_audio(FILE *f, const char *name)
 				printf("FAIL %s: step %d is out of range\n", name, step);
 				return false;
 			}
+			// In the clocks of a write that would land with it.
+			video_fixture_vera_clocks = (unsigned)(t + WRITE_DELAY - (AUDIO_FIRST + (audio_renders - 1) * AUDIO_TICK));
 			const uint8_t got = video_read((uint8_t)r, false);
+			video_fixture_vera_clocks = 0;
 			if ((got & m) != (v & m)) {
 				if (!bad) {
 					printf("FAIL %s: step %d T %ld reg $%02X read $%02X, expected $%02X (mask $%02X)\n",

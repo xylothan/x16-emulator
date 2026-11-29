@@ -6,8 +6,8 @@ MUTATIONS = [
         "file": "src/vera_pcm.c",
         # audio_fifo.v:27  assign full = (wridx_next == rdidx_r);
         # The ring stores one fewer than its 4096 cells; off by one reads a full FIFO as empty.
-        "find": "if (fifo_cnt < sizeof(fifo) - 1) {",
-        "into": "if (fifo_cnt <= sizeof(fifo) - 1) {",
+        "find": "if (fs.cnt < PCM_FIFO_SIZE - 1) {",
+        "into": "if (fs.cnt <= PCM_FIFO_SIZE - 1) {",
         "count": 1,
         "caught_by": ["vera_pcm"],
     },
@@ -16,8 +16,8 @@ MUTATIONS = [
         "file": "src/vera_pcm.c",
         # audio_fifo.v:28  assign almost_empty = fifo_count < 12'd1024;
         # Drives the AFLOW interrupt.
-        "find": "return fifo_cnt < 1024;",
-        "into": "return fifo_cnt <= 1024;",
+        "find": "return f.cnt < 1024;",
+        "into": "return f.cnt <= 1024;",
         "count": 1,
         "caught_by": ["vera_pcm"],
     },
@@ -187,11 +187,101 @@ MUTATIONS = [
         "caught_by": ["psg_state"],
     },
     {
+        "name": "PCM fetch sees a write landed before the render a clock late",
+        "file": "src/vera_pcm.c",
+        # pcm.v:110-169 checks the FIFO from 2 clocks before the render; a write is seen from the clock it lands.
+        "find": "hidden += f->late[i] > f->x;",
+        "into": "hidden += f->late[i] >= f->x;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM fetch sees a write made during it a clock late",
+        "file": "src/vera_pcm.c",
+        # pcm.v:110-169, audio_fifo.v:37-40
+        "find": "fetch_run(&fs, fetch_until(clocks));\n\tif (fs.cnt < PCM_FIFO_SIZE - 1) {",
+        "into": "fetch_run(&fs, fetch_until(clocks) + 1);\n\tif (fs.cnt < PCM_FIFO_SIZE - 1) {",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM mode is seen with the FIFO, not a clock before",
+        "file": "src/vera_pcm.c",
+        # top.v:474-477 registers the mode a clock before the FIFO write takes effect.
+        "find": "fetch_run(&fs, until - 1);\n\tctrl = val & 0x3F;",
+        "into": "fetch_run(&fs, until);\n\tctrl = val & 0x3F;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM rate written just before a render reaches its step",
+        "file": "src/vera_pcm.c",
+        # pcm.v:62-71 steps the accumulator 3 clocks before the render.
+        "find": "if (late(clocks)) {\n\t\trate_late = true;",
+        "into": "if (0) {\n\t\trate_late = true;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM late window starts a clock early",
+        "file": "src/vera_pcm.c",
+        # pcm.v:110-169
+        "find": "return clocks > PCM_FIFO_LATE;",
+        "into": "return clocks >= PCM_FIFO_LATE;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM drops the clocks of writes made before the render",
+        "file": "src/vera_pcm.c",
+        # pcm.v:110-169
+        "find": "fs.late[fs.late_n++] = (int8_t)((int)clocks - 512);",
+        "into": "(void)0;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM fetch starts on the render, not 2 clocks before",
+        "file": "src/vera_pcm.c",
+        # pcm.v:85-131
+        "find": "#define FX_START (-2)",
+        "into": "#define FX_START (-1)",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM flag reads run the fetch to its end",
+        "file": "src/vera_pcm.c",
+        # top.v:227, timed on the 49.0.6 netlist
+        "find": "fetch_run(&f, read_until(clocks));\n\tuint8_t result = ctrl;",
+        "into": "fetch_run(&f, FX_END);\n\tuint8_t result = ctrl;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM flag reads see the FIFO when a write would land",
+        "file": "src/vera_pcm.c",
+        # top.v:227, timed on the 49.0.6 netlist
+        "find": "return clocks == 0 || late(clocks) ? FX_END : (int)clocks - PCM_READ_EARLY;",
+        "into": "return clocks == 0 || late(clocks) ? FX_END : (int)clocks;",
+        "count": 1,
+        "caught_by": ["vera_pcm", "vera_accuracy"],
+    },
+    {
+        "name": "PCM state saves the fetch as finished",
+        "file": "src/vera_pcm.c",
+        # vera_pcm.c pcm_state_save
+        "find": "ss_put_u8(w, (uint8_t)fs.x);",
+        "into": "ss_put_u8(w, (uint8_t)FX_END);",
+        "count": 1,
+        "caught_by": ["pcm_state"],
+    },
+    {
         "name": "PCM volume truncates toward zero",
         "file": "src/vera_pcm.c",
         # pcm.v:221 takes bits 21:6 of the product: a floor.
-        "find": "*(buf++) = (int16_t)(((int32_t)cur_l * volume_lut[ctrl & 0xF]) >> 6);",
-        "into": "*(buf++) = (int16_t)(((int32_t)cur_l * volume_lut[ctrl & 0xF]) / 64);",
+        "find": "*(buf++) = (int16_t)(((int32_t)fs.cur_l * volume_lut[ctrl & 0xF]) >> 6);",
+        "into": "*(buf++) = (int16_t)(((int32_t)fs.cur_l * volume_lut[ctrl & 0xF]) / 64);",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -199,7 +289,7 @@ MUTATIONS = [
         "name": "PCM output survives a FIFO reset",
         "file": "src/vera_pcm.c",
         # pcm.v:104-108 zeroes the output while the FIFO is empty.
-        "find": "zero at once.\n\tif (fifo_cnt == 0) {",
+        "find": "zero at once.\n\tif (fs.x >= FX_END && fs.cnt == 0) {",
         "into": "zero at once.\n\tif (0) {",
         "count": 1,
         "caught_by": ["vera_accuracy"],
@@ -208,8 +298,8 @@ MUTATIONS = [
         "name": "PCM holds its output after a partial sample",
         "file": "src/vera_pcm.c",
         # pcm.v:104-108: bytes taken short of a sample leave the output at zero.
-        "find": "forces the output to zero.\n\t\tif (fifo_cnt == 0) {",
-        "into": "forces the output to zero.\n\t\tif (0) {",
+        "find": "forces the output to zero.\n\t\t\tif (empty) {",
+        "into": "forces the output to zero.\n\t\t\tif (0) {",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -250,7 +340,7 @@ MUTATIONS = [
         "file": "src/video.c",
         # top.v:179 takes bit 3 from the audio_fifo_low wire, not a latch, so
         # it reports the FIFO level at the instant of the read.
-        "find": "case 0x07: return isr | (pcm_is_fifo_almost_empty() ? 8 : 0);",
+        "find": "case 0x07: return isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);",
         "into": "case 0x07: return isr;",
         "count": 1,
         "caught_by": ["vera_irq"],

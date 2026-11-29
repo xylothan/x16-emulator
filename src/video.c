@@ -3661,7 +3661,7 @@ video_state_load(ss_reader *r)
 bool
 video_get_irq_out()
 {
-	uint8_t tmp_isr = isr | (pcm_is_fifo_almost_empty() ? 8 : 0);
+	uint8_t tmp_isr = isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
 	return (tmp_isr & ien) != 0;
 }
 
@@ -4554,7 +4554,7 @@ video_get_irq_state(uint8_t *out_ien, uint8_t *out_isr, uint16_t *out_irq_line)
 	if (out_ien)
 		*out_ien = ien;
 	if (out_isr)
-		*out_isr = isr | (pcm_is_fifo_almost_empty() ? 8 : 0);
+		*out_isr = isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
 	if (out_irq_line)
 		*out_irq_line = irq_line;
 }
@@ -5220,7 +5220,7 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 		}
 		case 0x05: return (io_dcsel << 1) | io_addrsel;
 		case 0x06: return ((irq_line & 0x100) >> 1) | ((scanline & 0x100) >> 2) | (ien & 0xF);
-		case 0x07: return isr | (pcm_is_fifo_almost_empty() ? 8 : 0);
+		case 0x07: return isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
 		case 0x08: return scanline & 0xFF;
 
 		case 0x09:
@@ -5282,7 +5282,7 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 			if (!debugOn) {
 				audio_render();
 			}
-			return pcm_read_ctrl();
+			return pcm_read_ctrl_at(audio_vera_read_clocks());
 		case 0x1C: return pcm_read_rate();
 		case 0x1D: return 0;
 
@@ -5637,14 +5637,14 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 			refresh_layer_properties(1);
 			break;
 
-		case 0x1B: audio_render(); pcm_write_ctrl(value); break;
-		case 0x1C: audio_render(); pcm_write_rate(value); break;
+		case 0x1B: audio_render(); pcm_write_ctrl_at(value, audio_vera_clocks()); break;
+		case 0x1C: audio_render(); pcm_write_rate_at(value, audio_vera_clocks()); break;
 		case 0x1D:
 			audio_render();
-			if (audio_events_on && !debug_port_write && pcm_is_fifo_empty()) {
+			if (audio_events_on && !debug_port_write && pcm_is_fifo_empty_at(audio_vera_clocks())) {
 				audio_events_pcm_start(); // x16/step "audio"
 			}
-			pcm_write_fifo(value);
+			pcm_write_fifo_at(value, audio_vera_clocks());
 			break;
 
 		case 0x1E:

@@ -12,13 +12,26 @@ extern "C" {
 #endif
 
 void    pcm_reset(void);
+// The _at forms take an access `clocks` VERA clocks (1-512) after the last
+// render's next_sample, where the render's fetch takes a byte a clock. After
+// PCM_FIFO_LATE an access lands before the next render, whose fetch has begun.
+// With `clocks` 0, while nothing renders, it comes after any fetch. The plain
+// forms are made between two renders.
+#define PCM_FIFO_LATE       510
+#define PCM_BETWEEN_RENDERS 256
+void    pcm_write_ctrl_at(uint8_t val, unsigned clocks);
 void    pcm_write_ctrl(uint8_t val);
+uint8_t pcm_read_ctrl_at(unsigned clocks);
 uint8_t pcm_read_ctrl(void);
+void    pcm_write_rate_at(uint8_t val, unsigned clocks);
 void    pcm_write_rate(uint8_t val);
 uint8_t pcm_read_rate(void);
+void    pcm_write_fifo_at(uint8_t val, unsigned clocks);
 void    pcm_write_fifo(uint8_t val);
 void    pcm_render(int16_t *buf, unsigned num_samples);
+bool    pcm_is_fifo_almost_empty_at(unsigned clocks);
 bool    pcm_is_fifo_almost_empty(void);
+bool    pcm_is_fifo_empty_at(unsigned clocks);
 bool    pcm_is_fifo_empty(void);
 
 // ─── Debugger accessors ─────────────────────────────────────────────────────

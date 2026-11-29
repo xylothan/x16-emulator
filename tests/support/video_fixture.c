@@ -113,3 +113,4 @@ void audio_render(void) { }
 // does not run.
 unsigned video_fixture_vera_clocks;
 unsigned audio_vera_clocks(void) { return video_fixture_vera_clocks; }
+unsigned audio_vera_read_clocks(void) { return video_fixture_vera_clocks; }

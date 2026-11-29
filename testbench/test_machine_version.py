@@ -487,6 +487,18 @@ def check_ids():
             case("PSG chunk v1, 4 bytes shorter again, loads (%s)" % (err or "ok"), r is not None)
         else:
             case("PSG chunk is v3 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"PCM ")
+        if ver == 2:
+            # vera_pcm.c pcm_state_load: version 1 lacks the 13 bytes of the
+            # fetch in progress and the rate held for the next render.
+            r, err = chunk_as(b"PCM ", 2, 1)
+            case("PCM chunk v2 1 byte short is refused (%s)" % err, r is None and err and "PCM" in err)
+            r, err = chunk_as(b"PCM ", 1, 12)
+            case("PCM chunk v1 of the wrong length is refused (%s)" % err, r is None and err and "unchanged" in err)
+            r, err = chunk_as(b"PCM ", 1, 13)
+            case("PCM chunk v1, 13 bytes shorter, loads (%s)" % (err or "ok"), r is not None)
+        else:
+            case("PCM chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"YM  ")
         if ver == 11:
             # ymglue.cpp state_load: the body ends with the 22-byte bus image,

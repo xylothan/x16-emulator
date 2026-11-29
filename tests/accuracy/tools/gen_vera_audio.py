@@ -12,7 +12,7 @@ import os
 import subprocess
 import tempfile
 
-W, R, AT, EX = 0, 1, 3, 4
+W, R, AT, EX, RX = 0, 1, 3, 4, 5
 # Render r reads voice 0 at clock 512 * (r + 1) + 1 and voice c 6c clocks later
 # (psg.v:203-233); PCM fetches in the same window (pcm.v:117-131).
 TICK, FIRST, SCAN = 512, 513, 104
@@ -49,6 +49,10 @@ class A:
         """A write landing `off` clocks after FIRST of a render at least two on."""
         self.ops.append((EX, r, (v & 255, off)))
 
+    def r_at(self, r, off):
+        """A read strobed with a write that would land `off` clocks after FIRST, as w_at."""
+        self.ops.append((RX, r, off))
+
     def vram(self, addr, data, inc=1):
         self.w(0, addr & 255); self.w(1, (addr >> 8) & 255); self.w(2, (addr >> 16) | (inc << 4))
         for b in data:
@@ -79,11 +83,11 @@ def schedule(a, tail):
         if k == AT:
             t = FIRST + ((t - FIRST) // TICK + v) * TICK + SCAN + 1
             continue
-        if k == EX:
-            val, off = v
+        if k in (EX, RX):
+            val, off = v if k == EX else (0, v)
             rr = (t - FIRST) // TICK + 2
             start = FIRST + rr * TICK + off - WRITE_DELAY - STROBE
-            lines.append(f"3 0 {start:x}\n{W} {r:x} {val:x}\n")
+            lines.append(f"3 0 {start:x}\n{W if k == EX else R} {r:x} {val:x}\n")
             t = start + OP
             continue
         while not safe(t + STROBE + (WRITE_DELAY if k == W else 0)):
@@ -255,6 +259,45 @@ def psg_scan():
     return a
 
 
+def pcm_scan():
+    """Writes on the clocks the fetch takes (pcm.v:85-185): bytes, then AUDIO_CTRL and AUDIO_RATE."""
+    a = A(); a.w(0x1C, 0x80)
+    # The render after the one that takes `need` bytes finds `need` more and ends
+    # only if another has landed by its last check.
+    for mode, need in ((0x0F, 1), (0x1F, 2), (0x2F, 2), (0x3F, 4)):
+        for off in range(need - 3, need + 1):
+            a.w(0x1B, 0x80 | mode); a.wait(2)
+            a.fifo([(0x10 + i) & 255 for i in range(2 * need)])
+            a.w_at(0x1D, 0x77, off)
+            a.wait(5)
+    # Into an empty FIFO: taken by the fetch's first check, or left for the next.
+    for off in (-3, -2, -1):
+        a.w(0x1B, 0x8F); a.wait(2)
+        a.w_at(0x1D, 0x77, off)
+        a.fifo([0x66])
+        a.wait(5)
+    # 8-bit mono to 16-bit, or to stereo, on each side of the fetch's choice.
+    for mode in (0x2F, 0x1F):
+        for off in range(-1, 3):
+            a.w(0x1B, 0x8F); a.wait(2)
+            a.fifo(list(range(0x10, 0x18)))
+            a.w_at(0x1B, mode, off)
+            a.wait(5)
+    # A rate of 0 before or after the step that starts the render's fetch.
+    for off in range(-3, 1):
+        a.w(0x1C, 0x80); a.w(0x1B, 0x8F); a.wait(2)
+        a.fifo(list(range(0x10, 0x18)))
+        a.w_at(0x1C, 0x00, off)
+        a.wait(5)
+    # The empty flag on each side of the fetch's last read.
+    for off in range(4, 8):
+        a.w(0x1C, 0x80); a.w(0x1B, 0xBF); a.wait(2)
+        a.fifo(list(range(0x10, 0x18)))
+        a.r_at(0x1B, off)
+        a.wait(5)
+    return a
+
+
 def mix():
     # Under 16 FIFO bytes: see README, not covered.
     a = A(); a.voice(0, 0x0800, 0xFF, 0x40); a.voice(1, 0x0300, 0xFF, 0x80); a.w(0x1B, 0x3C)
@@ -286,6 +329,7 @@ SCRIPTS = {
     "pcm_mode_change": pcm_mode_change,
     "pcm_flags": pcm_flags,
     "pcm_full": pcm_full,
+    "pcm_scan": pcm_scan,
     "mix": mix,
     "psg_scan": psg_scan,
 }
@@ -342,7 +386,7 @@ def run(name, vvp, out_dir, header, cache=None):
                 left = None
             if level == 0:
                 start = t
-    want = sum(1 for k, _, _ in a.ops if k in (W, R, EX))
+    want = sum(1 for k, _, _ in a.ops if k in (W, R, EX, RX))
     if len(acc) != want:
         raise RuntimeError(f"{name}: {len(acc)} accesses captured, {want} expected")
     it = iter(acc)
@@ -370,7 +414,7 @@ def run(name, vvp, out_dir, header, cache=None):
                     raise RuntimeError(f"{name}: write at {t} lands in a scan")
                 events.append((t, f"W {r:02x} {v:02x} {t}\n"))
             else:
-                if not safe(t):
+                if k == R and not safe(t):
                     raise RuntimeError(f"{name}: read at {t} lands in a scan")
                 events.append((t, f"R {r:02x} {ln[1]} {READ_MASK.get(r, 0xFF):02x} {t}\n"))
         for rr, (l, r) in seen.items():
