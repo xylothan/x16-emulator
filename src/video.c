@@ -4890,6 +4890,13 @@ video_space_read_range(uint8_t* dest, uint32_t address, uint32_t size)
 	}
 }
 
+// The PSG takes a write by where its render's scan has reached.
+static void
+write_psg(uint8_t reg, uint8_t value)
+{
+	psg_writereg_at(reg, value, audio_vera_clocks());
+}
+
 void
 video_space_write(uint32_t address, uint8_t value)
 {
@@ -4897,7 +4904,7 @@ video_space_write(uint32_t address, uint8_t value)
 
 	if (address >= ADDR_PSG_START && address < ADDR_PSG_END) {
 		audio_render();
-		psg_writereg(address & 0x3f, value);
+		write_psg(address & 0x3f, value);
 	} else if (address >= ADDR_PALETTE_START && address < ADDR_PALETTE_END) {
 		palette[address & 0x1ff] = value;
 		video_palette.dirty = true;
@@ -4932,7 +4939,7 @@ fx_video_space_write(uint32_t address, bool nibble, uint8_t value)
 	bool side_effect = true;
 	if (address >= ADDR_PSG_START && address < ADDR_PSG_END) {
 		audio_render();
-		psg_writereg(address & 0x3f, value);
+		write_psg(address & 0x3f, value);
 	} else if (address >= ADDR_PALETTE_START && address < ADDR_PALETTE_END) {
 		palette[address & 0x1ff] = value;
 		video_palette.dirty = true;

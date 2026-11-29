@@ -16,7 +16,10 @@ or a published specification, never from the emulator.
 - `audio` vectors replay register writes and check the I2S output and reads.
   T is the clock count from power-on. Render r reads its registers at
   512 × (r + 1) + 1, and `S r L R` is the 17-bit mix the DAC latched then.
-  Accesses avoid the 104 clocks from that point, while the voices are read.
+  Accesses avoid the 104 clocks from that point, while the voices are read,
+  except in `psg_scan`: its writes land on the clock the scan reads their
+  byte, 6c + b - 2 clocks after the render reads its registers, and the clock
+  after.
 - Each file names its oracle: VERA version and bitstream SHA-256.
 
 Vectors are captured through the package pins of a gate-level netlist decoded
@@ -140,7 +143,7 @@ the KERNAL's `fat32/sdcard.s` records of real cards.
 - Sprite fetches delayed by CPU data port accesses
 - Sprite buffer entries 640 and 641 when sprites are armed outside vertical blank
 - Sprite buffer entries 640 and 641 under the pixel on the last render clock
-- Writes while the PSG voices or the PCM FIFO are being read
+- Writes while the PCM FIFO is being read
 - PSG voices while the PCM FIFO holds 16 bytes or more. The two RAMs' write
   addresses share upper bits in the decoded netlist.
 - The DAC's 48 kHz output rate: 6 frames per 3125 clocks, against one render per 512

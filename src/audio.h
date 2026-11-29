@@ -25,5 +25,8 @@ void audio_catch_up(unsigned offset);
 // caught up.
 void audio_step_rest(unsigned clocks);
 void audio_render();
+// After audio_render(): VERA clocks (1-512) since VERA's last render, or 0
+// when the sound chips are not running.
+unsigned audio_vera_clocks(void);
 
 void audio_usage(void);

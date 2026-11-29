@@ -65,7 +65,7 @@ MUTATIONS = [
         "name": "PSG sawtooth loses its pulse-width shaping",
         "file": "src/vera_psg.c",
         # R47 form. psg.v:163 (R48) XORs the saw with the inverted pulse width.
-        "find": "case WF_SAWTOOTH: v = (ch->phase >> 11) ^ ((ch->pw ^ 0x3f) & 0x3f); break;",
+        "find": "case WF_SAWTOOTH: v = (ch->phase >> 11) ^ ((pw ^ 0x3f) & 0x3f); break;",
         "into": "case WF_SAWTOOTH: v = (ch->phase >> 11); break;",
         "count": 1,
         "caught_by": ["vera_psg"],
@@ -75,8 +75,8 @@ MUTATIONS = [
         "file": "src/vera_psg.c",
         # psg.v:140 holds a voice at phase zero unless a side is enabled, so
         # unmuting restarts the waveform rather than resuming it.
-        "find": "uint32_t new_phase = (ch->left || ch->right) ? ((ch->phase + ch->freq) & 0x1FFFF) : 0;",
-        "into": "uint32_t new_phase = ((ch->phase + ch->freq) & 0x1FFFF);",
+        "find": "uint32_t new_phase = (ch_left || ch_right) ? ((ch->phase + freq) & 0x1FFFF) : 0;",
+        "into": "uint32_t new_phase = ((ch->phase + freq) & 0x1FFFF);",
         "count": 1,
         "caught_by": ["vera_psg"],
     },
@@ -95,17 +95,17 @@ MUTATIONS = [
         "file": "src/vera_psg.c",
         # psg.v:44 cur_waveform = cur_channel_attr_r[31:30], the top two bits
         # of the fourth attribute byte.
-        "find": "channels[ch].waveform = val >> 6;",
-        "into": "channels[ch].waveform = (val >> 5) & 3;",
+        "find": "const uint8_t  waveform = b[3] >> 6;",
+        "into": "const uint8_t  waveform = (b[3] >> 5) & 3;",
         "count": 1,
-        "caught_by": ["vera_psg"],
+        "caught_by": ["vera_accuracy"],
     },
     {
         "name": "PSG noise LFSR steps once per voice",
         "file": "src/vera_psg.c",
         # VERA 49.0.6 bitstream: one step per sample, shared by every voice.
-        "find": "\t\tstruct channel *ch = &channels[i];\n\n\t\t// psg.v:146",
-        "into": "\t\tstruct channel *ch = &channels[i];\n\t\tif (i) noise_state = (noise_state << 1) | (((noise_state >> 1) ^ (noise_state >> 2) ^ (noise_state >> 4) ^ (noise_state >> 15)) & 1);\n\n\t\t// psg.v:146",
+        "find": "\t\tstruct channel *ch = &channels[i];\n\n\t\t// The bytes",
+        "into": "\t\tstruct channel *ch = &channels[i];\n\t\tif (i) step_noise();\n\n\t\t// The bytes",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -113,19 +113,78 @@ MUTATIONS = [
         "name": "PSG pulse is formed from the updated phase",
         "file": "src/vera_psg.c",
         # psg.v:160 signal_pw compares cur_phase, before this sample's add.
-        "find": "case WF_PULSE: v = ((ch->phase >> 10) > ch->pw)",
-        "into": "case WF_PULSE: v = ((((ch->phase + ch->freq) & 0x1FFFF) >> 10) > ch->pw)",
+        "find": "case WF_PULSE: v = ((ch->phase >> 10) > pw)",
+        "into": "case WF_PULSE: v = ((((ch->phase + freq) & 0x1FFFF) >> 10) > pw)",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
     {
-        "name": "PSG left sum reaches the DAC a sample early",
+        "name": "PSG render reads the registers as they are when it is computed",
         "file": "src/vera_psg.c",
-        # The DAC takes the previous sample's sum (psg.v:211-215).
-        "find": "*left  = dac_l;",
-        "into": "*left  = l;",
+        # audio_psg_scan.vec: the scan reads byte b of voice c at 6c + b - 2.
+        "find": "b[k] = (held_mask[0] >> reg & 1) ? held[0][reg] : reg_shadow[reg];",
+        "into": "b[k] = reg_shadow[reg];",
         "count": 1,
         "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "PSG scan misses a write landing on its read",
+        "file": "src/vera_psg.c",
+        # audio_psg_scan.vec
+        "find": "if (clocks && (int)clocks > read + 512 * k && !(held_mask[k] & bit)) {",
+        "into": "if (clocks && (int)clocks >= read + 512 * k && !(held_mask[k] & bit)) {",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "PSG scan reads each byte a clock late",
+        "file": "src/vera_psg.c",
+        # audio_psg_scan.vec
+        "find": "const int read = 6 * (reg / 4) + (reg & 3) - 2;",
+        "into": "const int read = 6 * (reg / 4) + (reg & 3) - 1;",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "PSG write just before next_sample reaches that render",
+        "file": "src/vera_psg.c",
+        # audio_psg_scan.vec: voice 0 FREQ L is read at -2, FREQ H at -1.
+        "find": "for (int k = 0; k < 2; k++) {\n\t\tif (clocks &&",
+        "into": "for (int k = 0; k < 1; k++) {\n\t\tif (clocks &&",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "PSG holds a write while nothing renders",
+        "file": "src/vera_psg.c",
+        "find": "if (clocks && (int)clocks > read",
+        "into": "if ((int)clocks > read",
+        "count": 1,
+        "caught_by": ["vera_psg"],
+    },
+    {
+        "name": "PSG keeps the bytes held for a render a version 2 state computed",
+        "file": "src/vera_psg.c",
+        "find": "\t\tstep_noise();\n\t\tnext_scan();\n\t\treturn;",
+        "into": "\t\tstep_noise();\n\t\treturn;",
+        "count": 1,
+        "caught_by": ["psg_state"],
+    },
+    {
+        "name": "PSG state loses the bytes held for the scan",
+        "file": "src/vera_psg.c",
+        "find": "\t\t\tss_get(r, held[k], sizeof held[k]);",
+        "into": "\t\t\tss_get(r, held[k], sizeof held[k]);\n\t\t\tmemset(held[k], 0, sizeof held[k]);",
+        "count": 1,
+        "caught_by": ["psg_state"],
+    },
+    {
+        "name": "PSG version 2 state computes its last render again",
+        "file": "src/vera_psg.c",
+        "find": "ahead = version >= 3 ? ss_get_bool(r) : true;",
+        "into": "ahead = version >= 3 ? ss_get_bool(r) : false;",
+        "count": 1,
+        "caught_by": ["psg_state"],
     },
     {
         "name": "PCM volume truncates toward zero",

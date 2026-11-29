@@ -155,6 +155,18 @@ test_phase_is_held_at_zero_while_silent(void)
 	check(chan(0).phase != 0, "and runs again once a side is re-enabled");
 }
 
+// While nothing renders a write has no clock: the next render takes it.
+static void
+test_write_with_no_clock_is_not_held(void)
+{
+	psg_reset();
+	int16_t buf[2];
+	psg_writereg_at(R_VOL(0), 0xC0 | 0x3F, 0);
+	psg_writereg_at(R_FREQL(0), 0x34, 0);
+	psg_render(buf, 1);
+	check_eq(chan(0).phase, 0x34u, "the next render steps by the new frequency");
+}
+
 // psg.v:124-130   always @(posedge clk ...) lfsr_r <=
 //                     {lfsr_r[14:0], lfsr_r[1] ^ lfsr_r[2] ^ lfsr_r[4] ^ lfsr_r[15]};
 //
@@ -191,6 +203,8 @@ test_noise_is_latched_on_phase_wrap(void)
 
 	// Frequency 0x0800: bit 16 falls at sample 64, one latch in the first 64.
 	voice(0, 0x0800, 63, PSG_WF_NOISE, 0);
+	// psg.v:203-233: the render whose scan was under way reads the old bytes.
+	psg_render(buf, 1);
 
 	unsigned changes = 0;
 	int changed_at = -1;
@@ -374,6 +388,7 @@ main(void)
 	test_register_index_wraps_at_64();
 	test_volume_curve();
 	test_phase_is_held_at_zero_while_silent();
+	test_write_with_no_clock_is_not_held();
 	test_noise_lfsr_sequence();
 	test_noise_is_latched_on_phase_wrap();
 	test_waveform_codes();

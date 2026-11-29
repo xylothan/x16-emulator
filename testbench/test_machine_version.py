@@ -472,18 +472,21 @@ def check_ids():
 
         _, ver, _ = chunk(b"PSG ")
 
-        if ver == 2:
-            # vera_psg.c psg_state_load: version 1 lacks the 4-byte DAC sum.
-            r, err = psg_as(1, 2)
+        if ver == 3:
+            # vera_psg.c psg_state_load: version 2 lacks the 145 bytes held for
+            # the scan, version 1 the 4-byte DAC sum as well.
+            r, err = psg_as(1, 145 + 2)
             after = d.req("x16/status", {"hash": True})["hash"]
             case("PSG chunk v1 of the wrong length is refused (%s), the machine unchanged" % err,
                  r is None and err and "unchanged" in err and after == want)
-            r, err = psg_as(2, 4)
-            case("PSG chunk v2 4 bytes short is refused (%s)" % err, r is None and err and "PSG" in err)
-            r, err = psg_as(1, 4)
-            case("PSG chunk v1, 4 bytes shorter, loads (%s)" % (err or "ok"), r is not None)
+            r, err = psg_as(3, 4)
+            case("PSG chunk v3 4 bytes short is refused (%s)" % err, r is None and err and "PSG" in err)
+            r, err = psg_as(2, 145)
+            case("PSG chunk v2, 145 bytes shorter, loads (%s)" % (err or "ok"), r is not None)
+            r, err = psg_as(1, 145 + 4)
+            case("PSG chunk v1, 4 bytes shorter again, loads (%s)" % (err or "ok"), r is not None)
         else:
-            case("PSG chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
+            case("PSG chunk is v3 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"YM  ")
         if ver == 11:
             # ymglue.cpp state_load: the body ends with the 22-byte bus image,

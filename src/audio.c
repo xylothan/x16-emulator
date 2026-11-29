@@ -407,6 +407,16 @@ limit_host_sample(int32_t mix)
 	return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 }
 
+unsigned
+audio_vera_clocks(void)
+{
+	if (!audio_running()) {
+		return 0;
+	}
+	const uint32_t frac = vera_samp_pos_hd & ((1u << SAMP_POS_FRAC_BITS) - 1);
+	return 1 + (unsigned)(((uint64_t)frac * 512) >> SAMP_POS_FRAC_BITS);
+}
+
 void
 audio_render()
 {

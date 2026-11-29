@@ -256,6 +256,7 @@ run_bus(FILE *f, const char *name)
 
 static int16_t audio_mix[MAX_RENDERS][2];
 static long audio_renders;
+extern unsigned video_fixture_vera_clocks;
 
 static bool
 audio_to(long t)
@@ -293,7 +294,9 @@ run_audio(FILE *f, const char *name)
 				printf("FAIL %s: step %d is out of range\n", name, step);
 				return false;
 			}
+			video_fixture_vera_clocks = (unsigned)(t + WRITE_DELAY - (AUDIO_FIRST + (audio_renders - 1) * AUDIO_TICK));
 			video_write((uint8_t)r, (uint8_t)v);
+			video_fixture_vera_clocks = 0;
 		} else if (sscanf(line_buf_text, "R %x %x %x %ld", &r, &v, &m, &t) == 4) {
 			if (!audio_to(t)) {
 				printf("FAIL %s: step %d is out of range\n", name, step);

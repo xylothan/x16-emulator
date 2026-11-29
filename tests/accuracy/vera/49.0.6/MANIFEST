@@ -254,5 +254,6 @@ audio_psg_phase_reset.vec
 audio_psg_pulse_widths.vec
 audio_psg_saw.vec
 audio_psg_saw_width.vec
+audio_psg_scan.vec
 audio_psg_triangle.vec
 audio_psg_volumes.vec
