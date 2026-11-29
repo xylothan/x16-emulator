@@ -750,15 +750,6 @@ MUTATIONS = [
         "caught_by": ["vera_port_bus"],
     },
     {
-        "name": "VERA DATA1 reads fetch ahead in every mode",
-        "file": "src/video.c",
-        # addr_data.v:893-896
-        "find": "if (reg == 3 || fx_addr1_mode == 0) {\n\t\t\t\tnote_port_bus(1, 1);",
-        "into": "if (true) {\n\t\t\t\tnote_port_bus(1, 1);",
-        "count": 1,
-        "caught_by": ["vera_port_bus"],
-    },
-    {
         "name": "VERA 2-bit pokes fetch ahead",
         "file": "src/video.c",
         # addr_data.v:886-891

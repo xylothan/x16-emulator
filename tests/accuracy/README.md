@@ -147,8 +147,9 @@ the KERNAL's `fat32/sdcard.s` records of real cards.
 ## Not covered
 
 - NTSC, RGB, interlaced and 240p output
-- Data port reads mid-frame, which the test bench cannot make, and port
-  accesses in the FX address modes, against sprite and layer fetches
+- Data port reads mid-frame, which the test bench cannot make, port accesses
+  in the FX address modes, and FX position writes, against sprite and layer
+  fetches
 - Sprite buffer entries 640 and 641 when sprites are armed outside vertical blank
 - Sprite buffer entries 640 and 641 under the pixel on the last render clock
 - PCM volume writes in the clocks a render's fetch takes, and reads of the

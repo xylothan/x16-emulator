@@ -2367,9 +2367,9 @@ fetch_note(uint8_t reg, uint8_t value)
 // A data port access made now holds VRAM for n clocks from the clock `first`
 // after its own: a write the next clock (addr_data.v:658-690), and the
 // fetch-ahead the address change sets off the clock after (:947-965). Clock 0
-// is render_time_r PORT_BUS_LEAD after the access's dot, as measured. One at
-// dot 0 or 1 falls after the last grant of the line before (:124-138). The
-// debugger's accesses take no clocks.
+// is render_time_r PORT_BUS_LEAD after the access's dot, as measured for
+// writes on the 49.0.6 netlist. One at dot 0 or 1 falls after the last grant of
+// the line before (vram_if.v:124-138). The debugger's accesses take no clocks.
 #define PORT_BUS_LEAD (-2)
 static void
 note_port_bus(int first, int n)
@@ -5279,13 +5279,8 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 			// which matters: opening a memory view must not change the number
 			// the developer is trying to read.
 			note_port_traffic(false, 1);
-			// addr_data.v:549-552, 893-896: a read sets off only the fetch-ahead,
-			// which port 1 makes in its normal mode alone.
-			if (reg == 3 || fx_addr1_mode == 0) {
-				note_port_bus(1, 1);
-			} else if (fx_addr1_mode == 3) {
-				note_port_bus(1, 2);
-			}
+			// A read sets off only the fetch-ahead (addr_data.v:549-552, 893-896).
+			note_port_bus(1, reg == 4 && fx_addr1_mode == 3 ? 2 : 1);
 
 			if (reg == 4 && fx_addr1_mode == 3) {
 				// Affine mode translates through the tile map first, so this

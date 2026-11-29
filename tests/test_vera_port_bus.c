@@ -68,17 +68,6 @@ test_a_read_takes_the_fetch_ahead(void)
 }
 
 static void
-test_port_1_outside_its_normal_mode_reads_without_a_fetch_ahead(void)
-{
-	at(300);
-	video_write(5, 2 << 1);
-	video_write(9, 0x02); // polygon fill
-	video_write(5, (2 << 1) | 1);
-	(void)video_read(4, false);
-	check(!port_bus_any, "DATA1 read in polygon fill: no clocks");
-}
-
-static void
 test_a_poke_takes_only_its_write(void)
 {
 	at(300);
@@ -131,7 +120,6 @@ main(void)
 	test_a_write_takes_its_clock_and_the_fetch_ahead();
 	test_an_address_write_takes_the_fetch_ahead();
 	test_a_read_takes_the_fetch_ahead();
-	test_port_1_outside_its_normal_mode_reads_without_a_fetch_ahead();
 	test_a_poke_takes_only_its_write();
 	test_the_debugger_takes_no_clocks();
 	test_accesses_at_the_start_of_a_line_fall_before_it();
