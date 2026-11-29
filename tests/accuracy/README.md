@@ -144,6 +144,65 @@ commands, responses and data tokens against the SD Physical Layer Simplified
 Specification 9.10, chapter 7. CMD13 before initialisation answers `1F FF`, as
 the KERNAL's `fat32/sdcard.s` records of real cards.
 
+## Provenance and licences
+
+The vectors are recorded outputs. Their sources are not in this repository.
+
+### VERA
+
+Recorded from the bitstream that https://github.com/X16Community/vera-module
+releases (MIT, Copyright (c) 2022 Frank van den Hoef). Each file names the
+bitstream's SHA-256. Neither the bitstream nor the netlist decoded from it is in
+this repository.
+
+### VIA
+
+Recorded from `src/common/m6522.vhd` of https://github.com/hoglet67/BeebFpga.
+That repository has no licence file. The header of `m6522.vhd` gives a
+BSD-style licence:
+
+    Copyright (c) MikeJ - March 2003
+
+    All rights reserved
+
+    Redistribution and use in source and synthezised forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+
+    Redistributions in synthesized form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+
+    Neither the name of the author nor the names of other contributors may
+    be used to endorse or promote products derived from this software without
+    specific prior written permission.
+
+    THIS CODE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+    AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+    THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+    PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE
+    LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+    CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+    SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+    INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+    CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+    ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+    POSSIBILITY OF SUCH DAMAGE.
+
+### YM2151
+
+Recorded from https://github.com/nukeykt/Nuked-OPM (LGPL-2.1-or-later,
+Copyright (C) 2020, 2026 Nuke.YKT). No Nuked-OPM code is in this repository.
+`tools/tb_opm.c` is this repository's own testbench. It is linked against
+`opm.c` only to regenerate vectors, never in a build or a test. Each file names
+the Nuked-OPM commit.
+
+### CPU bus cycles
+
+See `tests/pt/README.md`.
+
 ## Not covered
 
 - NTSC, RGB, interlaced and 240p output
