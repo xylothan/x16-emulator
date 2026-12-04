@@ -2649,12 +2649,16 @@ emulator_post_step(void)
 		if (run_return == RUN_RETURN_WAIT) {
 			// Once BASIC has taken the pasted text, as after typing it.
 			if (BRAM[NDX - 0xa000] == 0) {
+				input_log_set_site(INPUT_SITE_POST);
 				handle_keyboard(true, SDLK_RETURN, SDL_SCANCODE_RETURN);
+				input_log_set_site(INPUT_SITE_TOP);
 				run_return_down_at = clockticks6502;
 				run_return = RUN_RETURN_HELD;
 			}
 		} else if ((uint32_t)(clockticks6502 - run_return_down_at) >= (uint32_t)MHZ * RUN_RETURN_HOLD_US) {
+			input_log_set_site(INPUT_SITE_POST);
 			handle_keyboard(false, SDLK_RETURN, SDL_SCANCODE_RETURN);
+			input_log_set_site(INPUT_SITE_TOP);
 			run_return = RUN_RETURN_IDLE;
 		}
 	}

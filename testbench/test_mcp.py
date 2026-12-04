@@ -2465,6 +2465,30 @@ def test_run_return():
                 got = mem_bytes(m, address=0x0400, length=2)
                 case(f"{label}: kbd_scan with IRQs off sees the Return key-down", got == b"\x0D\x01", got.hex())
 
+        bas = os.path.join(tmp, "run.bas")
+        with open(bas, "w") as f:
+            f.write("10 POKE1024,13:POKE1025,1\n")
+        with Mcp(["-nohostfs", "-bas", bas, "-run"], warp=False) as m:
+            m.init()
+            m.call("pause")
+            m.call("run_frames", frames=1)
+            m.call("save_state", slot="rec")
+            m.call("record_input", action="start")
+            for _ in range(40):
+                m.call("run_frames", frames=10)
+                if mem_bytes(m, address=0x0401, length=1) == b"\x01":
+                    break
+            m.call("run_frames", frames=10)
+            d = data(m.call("record_input", action="stop"))
+            case("the -run key events are recorded", d.get("events", 0) > 0, str(d)[:200])
+            end = data(m.call("run_frames", frames=1, hash=True)).get("hash")
+            m.call("load_state", slot="rec")
+            m.call("record_input", action="replay")
+            rec = replay_to_end(m, frames=600)
+            case("a -run recording replays verified", rec.get("replay") == "verified", str(rec))
+            case("onto the same machine", hex_eq(data(m.call("run_frames", frames=1, hash=True)).get("hash"), end))
+            case("which ran the program", mem_bytes(m, address=0x0400, length=2) == b"\x0D\x01")
+
 
 def test_source_fifo():
     print("debug info naming a FIFO")
