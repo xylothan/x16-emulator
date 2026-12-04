@@ -49,6 +49,7 @@
 #include "input_script.h"
 #include "rom_syms.h"
 #include "keyboard.h"
+#include "keytype.h"
 #include "io_trace.h"
 #ifdef HAS_IMGUI
 #include "debug_ui/debug_ui.h"
@@ -132,13 +133,18 @@ char *clipboard_buffer = NULL;
 char paste_text_data[65536];
 bool pasting_bas = false;
 
-// -run types RUN (or SYS) by paste and then presses Return as a key, through
-// the SMC like a keyboard, so the program starts with the keyboard state a
-// typed RUN leaves: the KERNAL last fetched a Return key-down.
-#define RUN_RETURN_HOLD_US 100000
-static bool run_return_armed = false;
-static enum { RUN_RETURN_IDLE, RUN_RETURN_WAIT, RUN_RETURN_HELD } run_return = RUN_RETURN_IDLE;
-static uint32_t run_return_down_at;
+// -prg, -bas and -run text is typed on the keyboard: each character becomes key
+// events through the SMC, from the KERNAL's active layout, and a line starts
+// once the screen editor waits for input. -paste pastes it into KEYD instead.
+#define TYPE_GAP_US       16667
+#define TYPE_HOLD_US      50000
+#define TYPE_LAST_HOLD_US 100000
+bool paste_start_text = false;
+static const char *typing = NULL;
+static keytype_event_t type_ev[KEYTYPE_MAX_EVENTS];
+static int type_ev_n, type_ev_i;
+static bool type_wait_ready, type_after_cr, type_warned;
+static uint32_t type_last_at;
 
 uint16_t num_banks = 1;
 uint16_t num_ram_banks = 64; // 512 KB default
@@ -713,11 +719,13 @@ usage()
 	printf("\teven if an SD card is attached.\n");
 	printf("\tThe override load address is hex without a prefix.\n");
 	printf("-bas <app.txt>\n");
-	printf("\tInject a BASIC program in ASCII encoding through the\n");
-	printf("\tkeyboard.\n");
+	printf("\tType a BASIC program in ASCII encoding on the keyboard.\n");
 	printf("-run\n");
-	printf("\tStart the -prg/-bas program using RUN. RUN is typed into the\n");
-	printf("\tkeyboard buffer and Return is pressed as a key, as when typed.\n");
+	printf("\tStart the -prg/-bas program using RUN\n");
+	printf("-paste\n");
+	printf("\tPaste the -prg/-bas/-run text into the keyboard buffer instead\n");
+	printf("\tof typing it as keys (faster; the program then starts in a\n");
+	printf("\tkeyboard state no real machine can be in).\n");
 	printf("-warp\n");
 	printf("\tEnable warp mode, run emulator as fast as possible.\n");
 	printf("-rewind\n");
@@ -773,7 +781,7 @@ usage()
 	printf("\tlog) for VIA, YM2151, I2C, joysticks, SD and host files.\n");
 #endif
 	printf("-pastewarp\n");
-	printf("\tEnable warp mode during pastes and during loading via -bas.\n");
+	printf("\tEnable warp mode during pastes and while -prg/-bas/-run text is typed.\n");
 	printf("-echo [{iso|raw}]\n");
 	printf("\tPrint all KERNAL output to the host's stdout.\n");
 	printf("\tBy default, everything but printable ASCII characters get\n");
@@ -1325,6 +1333,10 @@ main(int argc, char **argv)
 			argc--;
 			argv++;
 			warp_pastes = true;
+		} else if (!strcmp(argv[0], "-paste")) {
+			argc--;
+			argv++;
+			paste_start_text = true;
 		} else if (!strcmp(argv[0], "-echo")) {
 			argc--;
 			argv++;
@@ -2078,8 +2090,7 @@ main(int argc, char **argv)
 		paste_text = paste_text_data;
 		size_t paste_size = SDL_RWread(bas_file, paste_text, 1, sizeof(paste_text_data) - 1);
 		if (run_after_load) {
-			strncpy(paste_text + paste_size, "\rRUN", sizeof(paste_text_data) - paste_size);
-			run_return_armed = true;
+			strncpy(paste_text + paste_size, "\rRUN\r", sizeof(paste_text_data) - paste_size);
 		} else {
 			paste_text[paste_size] = 0;
 		}
@@ -2515,6 +2526,104 @@ emscripten_main_loop(void) {
 	emulator_loop(NULL);
 }
 
+static void
+typing_begin(const char *text)
+{
+	typing = text;
+	type_ev_n = type_ev_i = 0;
+	type_wait_ready = true;
+	type_after_cr = false;
+	type_last_at = clockticks6502 - (uint32_t)MHZ * TYPE_LAST_HOLD_US;
+	if (warp_pastes) machine_set_warp(true);
+}
+
+static void
+typing_end(void)
+{
+	if (typing && warp_pastes) machine_set_warp(warp_held);
+	typing = NULL;
+	type_ev_n = type_ev_i = 0;
+}
+
+// One key event at a time: the SMC queue empty and a frame since the last
+// event, the main key held before it is let go (longer for the last one).
+static void
+typing_step(void)
+{
+	if (!typing || input_log_mode == INPUT_LOG_REPLAYING) return;
+	uint32_t since = clockticks6502 - type_last_at;
+	if (type_ev_i < type_ev_n) {
+		const keytype_event_t *e = &type_ev[type_ev_i];
+		const keytype_event_t *prev = type_ev_i ? &type_ev[type_ev_i - 1] : NULL;
+		uint32_t wait_us = TYPE_GAP_US;
+		if (!e->down && prev && prev->down && prev->code == e->code) {
+			wait_us = *typing ? TYPE_HOLD_US : TYPE_LAST_HOLD_US;
+		}
+		if (i2c_kbd_buffer_count() || since < (uint32_t)MHZ * wait_us) return;
+		input_log_set_site(INPUT_SITE_POST);
+		i2c_kbd_buffer_add(e->down ? e->code : (e->code | 0x80));
+		input_log_set_site(INPUT_SITE_TOP);
+		type_last_at = clockticks6502;
+		if (++type_ev_i == type_ev_n && type_after_cr) type_wait_ready = true;
+		return;
+	}
+	if (!*typing) {
+		typing_end();
+		return;
+	}
+	if (type_wait_ready) {
+		// The screen editor blinks the cursor only while it waits for a key.
+		if (RAM[BLNSW] || BRAM[NDX - 0xa000] || i2c_kbd_buffer_count() || since < (uint32_t)MHZ * TYPE_GAP_US) return;
+		type_wait_ready = false;
+	}
+
+	uint32_t c;
+	int e = 0;
+	const char *next;
+	if (typing[0] == '\\' && typing[1] == 'X' && typing[2] && typing[3]) {
+		uint8_t hi = strtol((char[]){typing[2], 0}, NULL, 16);
+		uint8_t lo = strtol((char[]){typing[3], 0}, NULL, 16);
+		c = hi << 4 | lo;
+		next = typing + 4;
+	} else {
+		next = utf8_decode((void *)typing, &c, &e);
+		c = iso8859_15_from_unicode(c);
+	}
+	if (!c || e) {
+		typing_end();
+		return;
+	}
+	if (c == 0x0A) {
+		if (type_after_cr) {
+			typing = next;
+			type_after_cr = false;
+			return;
+		}
+		c = 0x0D;
+	}
+	int n = keytype_events(BRAM, (uint8_t)c, type_ev);
+	if (!n && c >= 'a' && c <= 'z') n = keytype_events(BRAM, (uint8_t)(c - 0x20), type_ev);
+	if (!n) {
+		// No key types it in this layout: it can only be pasted.
+		if (BRAM[NDX - 0xa000] >= 10) return;
+		if (!type_warned) {
+			fprintf(stderr, "Typing: no key gives $%02X in this keyboard layout; pasted instead\n", (unsigned)c);
+			type_warned = true;
+		}
+		if (input_log_is_recording()) {
+			input_log_note_at(INPUT_SITE_POST, INPUT_EV_PASTE, (uint8_t)c, 0, 0);
+		}
+		machine_paste_feed((uint8_t)c);
+		typing = next;
+		type_after_cr = false;
+		return;
+	}
+	type_ev_n = n;
+	type_ev_i = 0;
+	type_after_cr = (c == 0x0D);
+	typing = next;
+}
+
 
 // Per-instruction KERNAL snooping and host-side plumbing: the $ffff
 // termination check, the -echo hook, mouse-cursor tracking, PRG auto-load and
@@ -2587,11 +2696,10 @@ emulator_post_step(void)
 
 				if (run_after_load) {
 					if (prg_override_start >= 0) {
-						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "SYS$%04X", prg_override_start);
+						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "SYS$%04X\r", prg_override_start);
 					} else {
-						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "RUN");
+						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "RUN\r");
 					}
-					run_return_armed = true;
 				}
 			}
 			else if (testbench && !test_init_complete){
@@ -2600,14 +2708,14 @@ emulator_post_step(void)
 				test_init_complete=true;
 			}
 
-			if (paste_text) {
+			if (paste_text == paste_text_data && !testbench && !paste_start_text) {
+				// ...type it on the keyboard
+				typing_begin(paste_text);
+				paste_text = NULL;
+			} else if (paste_text) {
 				// ...paste BASIC code into the keyboard buffer
 				pasting_bas = true;
 				if (warp_pastes) machine_set_warp(true);
-				if (run_return_armed) {
-					run_return_armed = false;
-					run_return = RUN_RETURN_WAIT;
-				}
 			}
 		}
 
@@ -2645,23 +2753,7 @@ emulator_post_step(void)
 			}
 		}
 	}
-	if (run_return != RUN_RETURN_IDLE && !pasting_bas && input_log_mode != INPUT_LOG_REPLAYING) {
-		if (run_return == RUN_RETURN_WAIT) {
-			// Once BASIC has taken the pasted text, as after typing it.
-			if (BRAM[NDX - 0xa000] == 0) {
-				input_log_set_site(INPUT_SITE_POST);
-				handle_keyboard(true, SDLK_RETURN, SDL_SCANCODE_RETURN);
-				input_log_set_site(INPUT_SITE_TOP);
-				run_return_down_at = clockticks6502;
-				run_return = RUN_RETURN_HELD;
-			}
-		} else if ((uint32_t)(clockticks6502 - run_return_down_at) >= (uint32_t)MHZ * RUN_RETURN_HOLD_US) {
-			input_log_set_site(INPUT_SITE_POST);
-			handle_keyboard(false, SDLK_RETURN, SDL_SCANCODE_RETURN);
-			input_log_set_site(INPUT_SITE_TOP);
-			run_return = RUN_RETURN_IDLE;
-		}
-	}
+	typing_step();
 
 	return true;
 }
@@ -3417,8 +3509,7 @@ main_state_loaded(void)
 		if (warp_pastes) machine_set_warp(warp_held);
 	}
 	paste_text = NULL;
-	run_return_armed = false;
-	run_return = RUN_RETURN_IDLE;
+	typing_end();
 	if (clipboard_buffer) {
 		SDL_free(clipboard_buffer);
 		clipboard_buffer = NULL;

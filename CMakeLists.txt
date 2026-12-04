@@ -319,6 +319,7 @@ set(X16_SOURCES
     src/rom_syms.c
     src/waterfall.c
     src/input_script.c
+    src/keytype.c
     src/vera_bandwidth.c
     src/disasm.c
     src/video.c
@@ -893,6 +894,9 @@ x16_add_test(profile_run
 
 x16_add_test(input_script
     SOURCES tests/test_input_script.c tests/support/harness.c src/input_script.c)
+
+x16_add_test(keytype
+    SOURCES tests/test_keytype.c tests/support/harness.c src/keytype.c)
 
 # vera_bandwidth.c is the same shape as perf_budget.c and for the same reason:
 # it takes a layer's mode as five scalars rather than video.c's property struct,
