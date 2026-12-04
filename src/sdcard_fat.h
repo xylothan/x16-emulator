@@ -92,6 +92,9 @@ void sdcard_fat_note_access(uint32_t lba, bool is_write, uint32_t bytes);
 int                      sdcard_fat_file_count(void);
 const sdcard_fat_file_t *sdcard_fat_file_at(int i);
 
+// Read the first len bytes of a file (len <= size). False on an I/O error.
+bool sdcard_fat_read(const sdcard_fat_file_t *f, uint8_t *buf, uint32_t len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -1141,3 +1141,31 @@ sdcard_fat_note_access(uint32_t lba, bool is_write, uint32_t bytes)
 
 	(void)off;
 }
+
+// Read the first len bytes of a file by its cluster chain.
+bool
+sdcard_fat_read(const sdcard_fat_file_t *f, uint8_t *buf, uint32_t len)
+{
+	if (!g_ready || f == NULL || f->is_dir || len > f->size) {
+		return false;
+	}
+	uint32_t cluster = f->first_cluster;
+	uint32_t done    = 0;
+	uint8_t  sector[512];
+	while (done < len) {
+		if (cluster < 2 || is_eoc(cluster) || cluster == 0xFFFFFFFFu) {
+			return false;
+		}
+		uint32_t lba = cluster_to_lba(cluster);
+		for (uint32_t s = 0; s < g_spc && done < len; s++) {
+			if (!read_sector(lba + s, sector)) {
+				return false;
+			}
+			uint32_t n = len - done < 512 ? len - done : 512;
+			memcpy(buf + done, sector, n);
+			done += n;
+		}
+		cluster = fat_next(cluster);
+	}
+	return true;
+}

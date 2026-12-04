@@ -2061,6 +2061,14 @@ def wait_basic(m, secs=20):
     return False
 
 
+def type_and_wait(m, text, secs=30):
+    m.call("type_text", text=text)
+    end = time.time() + secs
+    while time.time() < end and data(m.call("get_status")).get("typing"):
+        time.sleep(0.05)
+    time.sleep(0.3)
+
+
 def mem_bytes(m, **where):
     return bytes.fromhex(data(m.call("read_memory", **where)).get("hex", "").replace(" ", ""))
 
@@ -2330,12 +2338,10 @@ def test_warp():
         case("starts off", not warp_on(m))
         case("on", data(m.call("set_warp", enabled=True)).get("enabled") is True and warp_on(m))
         case("on again stays on", data(m.call("set_warp", enabled=True)).get("enabled") is True and warp_on(m))
-        m.call("type_text", text="A=1\r")
-        time.sleep(1.0)
+        type_and_wait(m, text="A=1\r")
         case("the end of a paste leaves a client's warp on", warp_on(m))
         case("off", data(m.call("set_warp", enabled=False)).get("enabled") is False and not warp_on(m))
-        m.call("type_text", text="A=2\r")
-        time.sleep(2.0)
+        type_and_wait(m, text="A=2\r")
         case("off stays off after a paste", not warp_on(m))
         case("enabled is required", is_error(m.call("set_warp")))
         case("and must be a boolean", is_error(m.call("set_warp", enabled=1)))
@@ -2348,17 +2354,14 @@ def test_mouse():
         case("basic is up", wait_basic(m))
         d = data(m.call("mouse"))
         case("reports with the KERNAL mouse off", d.get("kernalMouse") is False and d.get("buttons") == [], str(d))
-        m.call("type_text", text="MOUSE 1\r")
-        time.sleep(0.6)
+        type_and_wait(m, text="MOUSE 1\r")
         sample = "POKE1024,MX/4:POKE1025,MY/4:POKE1026,MB\r"
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         x0, y0, b0 = mem_bytes(m, address=0x0400, length=3)
         d = data(m.call("mouse", dx=80, dy=40, buttons=["left"]))
         case("the reply has the state", d.get("buttons") == ["left"] and d.get("kernalMouse") is True, str(d))
         time.sleep(0.4)
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         x1, y1, b1 = mem_bytes(m, address=0x0400, length=3)
         case("the program sees it move right", x1 > x0, f"{x0} -> {x1}")
         case("and down", y1 > y0, f"{y0} -> {y1}")
@@ -2367,8 +2370,7 @@ def test_mouse():
         case("a move alone keeps the buttons", d.get("buttons") == ["left"], str(d))
         m.call("mouse", buttons=[])
         time.sleep(0.4)
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         case("an empty list releases", mem_bytes(m, address=0x0402, length=1)[0] == 0)
         case("a big move is refused", is_error(m.call("mouse", dx=300)))
         case("an unknown button is refused", is_error(m.call("mouse", buttons=["fourth"])))
@@ -2440,6 +2442,119 @@ def test_load_prg():
                 f.write(b"\x00")
             case("a file too short is refused", is_error(m.call("load_prg", path=short)))
             case("a missing file is refused", is_error(m.call("load_prg", path=os.path.join(tmp, "no.prg"))))
+
+
+def test_type_text():
+    print("type_text types keys")
+    with Mcp() as m:
+        m.init()
+        case("basic is up", wait_basic(m))
+        m.call("pause")
+        m.call("type_text", text="POKE1024,65\r")
+        ndx = mem_bytes(m, address=0xA80A, length=1, bank=0)[0]
+        left = data(m.call("get_status")).get("typing")
+        case("typed: nothing in the KERNAL buffer yet", ndx == 0, str(ndx))
+        case("typed: get_status counts what is left", left == 12, str(left))
+        m.call("continue")
+        end = time.time() + 30
+        while time.time() < end and data(m.call("get_status")).get("typing"):
+            time.sleep(0.05)
+        time.sleep(0.3)
+        case("typed: BASIC ran it", mem_bytes(m, address=0x0400, length=1) == b"A")
+        type_and_wait(m, "POKE1024,66:")
+        type_and_wait(m, "POKE1025,67\r")
+        case("a second call types after the first", mem_bytes(m, address=0x0400, length=2) == b"BC")
+        m.call("type_text", text="POKE1024,68\r", paste=True)
+        left = data(m.call("get_status")).get("typing")
+        time.sleep(1)
+        case("paste: nothing to type", left == 0, str(left))
+        case("paste: BASIC ran it", mem_bytes(m, address=0x0400, length=1) == b"D")
+
+
+def test_keymap_nvram():
+    print("-keymap is stored in the NVRAM")
+    tables = {}
+    for keymap in ("en-us", "de"):
+        with Mcp(["-keymap", keymap]) as m:
+            m.init()
+            time.sleep(3)
+            nv = bytes.fromhex(data(m.call("get_io_state", device="rtc"))["rtc"]["nvram"])
+            k = nv[0x20:0x40]
+            want = {"en-us": 1, "de": 5}[keymap]
+            case(f"{keymap}: profile 0 layout byte", k[11] == want, f"{k[11]:02X}")
+            case(f"{keymap}: checksum", k[0x1F] == sum(k[:0x1F]) & 0xFF, k.hex())
+            tables[keymap] = mem_bytes(m, address=0xA000, length=0x80, bank=0)
+    us, de = tables["en-us"], tables["de"]
+    case("de: the KERNAL's table swaps Y and Z",
+         b"Z" in us and de[us.index(b"Z")] == ord("Y"), de.hex())
+
+
+def test_typed_start():
+    print("-prg/-bas/-run text is typed as keys")
+    # SEI, JSR $FF9F (kbd_scan), JSR $FFE4 (GETIN), STA $0400, flag $0401, CLI, RTS
+    code = bytes([0x78, 0x20, 0x9F, 0xFF, 0x20, 0xE4, 0xFF, 0x8D, 0x00, 0x04,
+                  0xA9, 0x01, 0x8D, 0x01, 0x04, 0x58, 0x60])
+    # 10 SYS2061
+    stub = bytes([0x0B, 0x08, 0x0A, 0x00, 0x9E]) + b"2061" + bytes([0x00, 0x00, 0x00])
+    with tempfile.TemporaryDirectory() as tmp:
+        basic = os.path.join(tmp, "basic.prg")
+        with open(basic, "wb") as f:
+            f.write(struct.pack("<H", 0x0801) + stub + code)
+        raw = os.path.join(tmp, "raw.prg")
+        with open(raw, "wb") as f:
+            f.write(struct.pack("<H", 0x6000) + code)
+        for label, prg, extra, want in (("RUN", basic, [], b"\x0D\x01"),
+                                        ("SYS", raw + ",6000", [], b"\x0D\x01"),
+                                        ("German layout", basic, ["-keymap", "de"], b"\x0D\x01"),
+                                        ("-paste", basic, ["-paste"], b"\x00\x01")):
+            with Mcp(["-fsroot", tmp, "-prg", prg, "-run"] + extra) as m:
+                m.init()
+                deadline = time.time() + 30
+                while time.time() < deadline and mem_bytes(m, address=0x0401, length=1) != b"\x01":
+                    time.sleep(0.1)
+                got = mem_bytes(m, address=0x0400, length=2)
+                case(f"{label}: kbd_scan with IRQs off reads ${want[0]:02X}", got == want, got.hex())
+
+        prg_bytes = struct.pack("<H", 0x0801) + stub + code
+        for label, card_bytes, from_card in (("the card's copy", prg_bytes, True),
+                                             ("a different card copy", prg_bytes[:-1] + b"\xEA", False)):
+            image = os.path.join(tmp, "card.img")
+            fat32_image(image, name=b"BASIC   PRG", content=card_bytes)
+            with Mcp(["-sdcard", image, "-prg", basic, "-run"]) as m:
+                m.init()
+                deadline = time.time() + 30
+                while time.time() < deadline and mem_bytes(m, address=0x0401, length=1) != b"\x01":
+                    time.sleep(0.1)
+                got = mem_bytes(m, address=0x0400, length=2)
+                files = data(m.call("get_sdcard", files="all")).get("index", {}).get("files", [])
+                read = sum(f.get("bytesRead", 0) for f in files if f.get("path") == "/BASIC.PRG")
+                case(f"-sdcard, {label}: runs", got == b"\x0D\x01", got.hex())
+                case(f"-sdcard, {label}: {'loaded from' if from_card else 'not read from'} the card",
+                     (read > 0) == from_card, str(files)[:200])
+
+        bas = os.path.join(tmp, "run.bas")
+        with open(bas, "w") as f:
+            f.write("10 POKE1024,13:POKE1025,1\n")
+        with Mcp(["-nohostfs", "-bas", bas, "-run"], warp=False) as m:
+            m.init()
+            m.call("pause")
+            m.call("run_frames", frames=1)
+            m.call("save_state", slot="rec")
+            m.call("record_input", action="start")
+            for _ in range(40):
+                m.call("run_frames", frames=10)
+                if mem_bytes(m, address=0x0401, length=1) == b"\x01":
+                    break
+            m.call("run_frames", frames=10)
+            d = data(m.call("record_input", action="stop"))
+            case("the -run key events are recorded", d.get("events", 0) > 0, str(d)[:200])
+            end = data(m.call("run_frames", frames=1, hash=True)).get("hash")
+            m.call("load_state", slot="rec")
+            m.call("record_input", action="replay")
+            rec = replay_to_end(m, frames=600)
+            case("a -run recording replays verified", rec.get("replay") == "verified", str(rec))
+            case("onto the same machine", hex_eq(data(m.call("run_frames", frames=1, hash=True)).get("hash"), end))
+            case("which ran the program", mem_bytes(m, address=0x0400, length=2) == b"\x0D\x01")
 
 
 def test_source_fifo():
@@ -3698,8 +3813,8 @@ def test_perf_tools():
         dap.close()
 
 
-def fat32_image(path):
-    # MBR, one type 0x0C partition, 1 sector per cluster, /HELLO.PRG in cluster 3.
+def fat32_image(path, name=b"HELLO   PRG", content=b"\x01\x08\x00\x00"):
+    # MBR, one type 0x0C partition, 1 sector per cluster, one file of up to 512 bytes in cluster 3.
     start, reserved, clusters = 2048, 32, 66000
     fat_sectors = ((clusters + 2) * 4 + 511) // 512
     total = reserved + 2 * fat_sectors + clusters
@@ -3729,16 +3844,16 @@ def fat32_image(path):
     struct.pack_into("<IIII", fat, 0, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF)
 
     root = bytearray(512)
-    root[0:11] = b"HELLO   PRG"
+    root[0:11] = name
     root[11] = 0x20
     struct.pack_into("<HHI", root, 20, 0, 0, 0)
-    struct.pack_into("<HI", root, 26, 3, 4)
+    struct.pack_into("<HI", root, 26, 3, len(content))
 
     with open(path, "wb") as f:
         for lba, sector in ((0, mbr), (start, vbr), (start + 1, info), (start + 6, vbr),
                             (start + 7, info), (start + reserved, fat),
                             (start + reserved + fat_sectors, fat), (data_lba, root),
-                            (data_lba + 1, b"\x01\x08\x00\x00" + bytes(508))):
+                            (data_lba + 1, content + bytes(512 - len(content)))):
             f.seek(lba * 512)
             f.write(sector)
         f.truncate((start + total) * 512)
@@ -5690,6 +5805,9 @@ def main():
                  test_http, test_lease, test_vision, test_vera_state, test_stop_details,
                  test_vram_watch, test_read_watch, test_symbols,
                  test_hash_memory, test_search_memory, test_dump_memory, test_warp, test_mouse, test_load_prg,
+                 test_typed_start,
+                 test_type_text,
+                 test_keymap_nvram,
                  test_client_format, test_call_stack, test_c_locals, test_sources, test_source_fifo, test_dbg_fifo,
                  test_read_paths,
                  test_perf_tools, test_device_stats, test_enable_breakpoint, test_enable_per_owner,

@@ -21,6 +21,11 @@ bool rtc_i2c_write(uint8_t v);
 uint8_t rtc_i2c_read(void);
 void rtc_i2c_stop(void);
 
+// Store keyboard layout `layout` (0-based) in the active NVRAM profile, as the
+// KERNAL's menu does, and fix the checksum (x16-rom kernal/drivers/x16/rtc.s,
+// fetch_keymap_from_nvram). The KERNAL reads it at CINT.
+void rtc_set_nvram_keymap(uint8_t layout);
+
 // ─── Debugger accessor ───────────────────────────────────────────────────────
 // Side-effect-free snapshot of RTC state. Safe to call every frame from the
 // debugger while the emulation is running.

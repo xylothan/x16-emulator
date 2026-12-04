@@ -34,6 +34,7 @@
 #include "smc.h"
 #include "vera_spi.h"
 #include "sdcard.h"
+#include "sdcard_fat.h"
 #include "ieee.h"
 #include "glue.h"
 #include "debugger.h"
@@ -49,6 +50,7 @@
 #include "input_script.h"
 #include "rom_syms.h"
 #include "keyboard.h"
+#include "keytype.h"
 #include "io_trace.h"
 #ifdef HAS_IMGUI
 #include "debug_ui/debug_ui.h"
@@ -132,6 +134,24 @@ char *clipboard_buffer = NULL;
 char paste_text_data[65536];
 bool pasting_bas = false;
 
+// -prg, -bas and -run text is typed on the keyboard: each character becomes key
+// events through the SMC, from the KERNAL's active layout, and a line starts
+// once the screen editor waits for input. -paste pastes it into KEYD instead.
+#define TYPE_GAP_US       16667
+#define TYPE_HOLD_US      50000
+#define TYPE_LAST_HOLD_US 100000
+bool paste_start_text = false;
+static const char *typing = NULL;
+static keytype_event_t type_ev[KEYTYPE_MAX_EVENTS];
+static int type_ev_n, type_ev_i;
+static bool type_wait_ready, type_after_cr, type_warned;
+static uint32_t type_last_at;
+// x16/type's text, which typing points into. Without type_wait_editor, a line
+// starts once the keys before it are taken (SMC queue and KEYD empty): a
+// running program never blinks the editor's cursor.
+static char *type_buf = NULL;
+static bool type_wait_editor;
+
 uint16_t num_banks = 1;
 uint16_t num_ram_banks = 64; // 512 KB default
 
@@ -189,6 +209,7 @@ uint8_t *fsroot_path = NULL;
 bool fsroot_given = false;
 uint8_t *startin_path = NULL;
 uint8_t keymap = 0; // KERNAL's default
+static bool keymap_set = false;
 int window_scale = 1;
 float screen_x_scale = 1.0;
 float window_opacity = 1.0;
@@ -200,7 +221,7 @@ bool hidden_windows = false;
 bool fullscreen = false;
 bool testbench = false;
 bool enable_midline = false;
-bool ym2151_irq_support = false;
+bool ym2151_irq_support = true;
 char *cartridge_path = NULL;
 
 bool has_midi_card = false;
@@ -656,7 +677,8 @@ usage()
 	printf("\tSpecify NVRAM image. By default, the machine starts with\n");
 	printf("\tempty NVRAM and does not save it to disk.\n");
 	printf("-keymap <keymap>\n");
-	printf("\tEnable a specific keyboard layout decode table.\n");
+	printf("\tStore a keyboard layout in the NVRAM's active profile, as the\n");
+	printf("\tKERNAL's menu does; it overrides the one in -nvram's file.\n");
 	printf("-sdcard <sdcard.img>\n");
 	printf("\tSpecify SD card image (partition map + FAT32)\n");
 	printf("-cart <crtfile.crt>\n");
@@ -705,10 +727,13 @@ usage()
 	printf("\teven if an SD card is attached.\n");
 	printf("\tThe override load address is hex without a prefix.\n");
 	printf("-bas <app.txt>\n");
-	printf("\tInject a BASIC program in ASCII encoding through the\n");
-	printf("\tkeyboard.\n");
+	printf("\tType a BASIC program in ASCII encoding on the keyboard.\n");
 	printf("-run\n");
 	printf("\tStart the -prg/-bas program using RUN\n");
+	printf("-paste\n");
+	printf("\tPaste the -prg/-bas/-run text into the keyboard buffer instead\n");
+	printf("\tof typing it as keys (faster; the program then starts in a\n");
+	printf("\tkeyboard state no real machine can be in).\n");
 	printf("-warp\n");
 	printf("\tEnable warp mode, run emulator as fast as possible.\n");
 	printf("-rewind\n");
@@ -764,7 +789,7 @@ usage()
 	printf("\tlog) for VIA, YM2151, I2C, joysticks, SD and host files.\n");
 #endif
 	printf("-pastewarp\n");
-	printf("\tEnable warp mode during pastes and during loading via -bas.\n");
+	printf("\tEnable warp mode during pastes and while -prg/-bas/-run text is typed.\n");
 	printf("-echo [{iso|raw}]\n");
 	printf("\tPrint all KERNAL output to the host's stdout.\n");
 	printf("\tBy default, everything but printable ASCII characters get\n");
@@ -909,9 +934,13 @@ usage()
 	printf("\twrites split a line at the right pixel without it; this also covers\n");
 	printf("\tpalette writes through the FX cache. Requires a fast host CPU and a\n");
 	printf("\tRelease build; a Debug build falls behind real time with it.\n");
-	printf("-enable-ym2151-irq\n");
-	printf("\tConnect the YM2151 IRQ source to the emulated CPU. This option increases\n");
-	printf("\tCPU usage as audio render is triggered for every CPU instruction.\n");
+	printf("-hw-exact\n");
+	printf("\tEverything as on hardware that costs host CPU and is off by default:\n");
+	printf("\tfor now -midline-effects.\n");
+	printf("-disable-ym2151-irq\n");
+	printf("\tDisconnect the YM2151 IRQ from the emulated CPU, which hardware does\n");
+	printf("\tnot. Less host CPU: the YM2151 is otherwise rendered every instruction.\n");
+	printf("\t-enable-ym2151-irq is accepted and does nothing.\n");
 	printf("-c02\n");
 	printf("\tRun the emulator under an emulated 65C02 (default)\n");
 	printf("-c816\n");
@@ -981,6 +1010,55 @@ void no_fluidsynth_warning(void)
 		fprintf(stderr, "Then rebuild x16emu from scratch.\n");
 		already_warned = true;
 	}
+}
+
+// The CMDR-DOS name of a file on the SD card with the same name and bytes as
+// the -prg file ("NAME.PRG" or "//DIR/:NAME.PRG"), so -prg loads it from the
+// card as a person would. Empty when the card has no such file.
+static char prg_card_name[512];
+
+static bool
+prg_on_card(SDL_RWops *f, const char *host_path)
+{
+	prg_card_name[0] = 0;
+	if (!sdcard_fat_ready()) return false;
+	const char *base = host_path;
+	for (const char *p = host_path; *p; p++) {
+		if (*p == '/' || *p == '\\') base = p + 1;
+	}
+	Sint64 size = SDL_RWsize(f);
+	if (size <= 0 || size > 0x200000) return false;
+	uint8_t *host = malloc((size_t)size), *card = malloc((size_t)size);
+	bool found = false, differs = false;
+	if (host && card && SDL_RWread(f, host, 1, (size_t)size) == (size_t)size) {
+		for (int i = 0; i < sdcard_fat_file_count() && !found; i++) {
+			const sdcard_fat_file_t *e = sdcard_fat_file_at(i);
+			const char *slash = strrchr(e->path, '/');
+			const char *name = slash ? slash + 1 : e->path;
+			if (e->is_dir || SDL_strcasecmp(name, base)) continue;
+			if (e->size != (uint32_t)size || !sdcard_fat_read(e, card, (uint32_t)size) ||
+			    memcmp(host, card, (size_t)size)) {
+				differs = true;
+				continue;
+			}
+			size_t dirlen = (size_t)(name - e->path);
+			if (dirlen <= 1) {
+				snprintf(prg_card_name, sizeof prg_card_name, "%s", name);
+			} else {
+				snprintf(prg_card_name, sizeof prg_card_name, "/%.*s:%s", (int)dirlen, e->path, name);
+			}
+			found = true;
+		}
+	}
+	SDL_RWseek(f, 0, RW_SEEK_SET);
+	free(host);
+	free(card);
+	if (found) {
+		printf("Loading %s from the SD card.\n", prg_card_name);
+	} else if (differs) {
+		printf("The SD card's %s differs from %s; loading the host file.\n", base, host_path);
+	}
+	return found;
 }
 
 int
@@ -1077,6 +1155,7 @@ main(int argc, char **argv)
 				if (!strcmp(argv[0], keymaps[i])) {
 					found = true;
 					keymap = i;
+					keymap_set = true;
 				}
 			}
 			if (!found) {
@@ -1316,6 +1395,10 @@ main(int argc, char **argv)
 			argc--;
 			argv++;
 			warp_pastes = true;
+		} else if (!strcmp(argv[0], "-paste")) {
+			argc--;
+			argv++;
+			paste_start_text = true;
 		} else if (!strcmp(argv[0], "-echo")) {
 			argc--;
 			argv++;
@@ -1871,14 +1954,17 @@ main(int argc, char **argv)
 			}
 			argc--;
 			argv++;
-		} else if (!strcmp(argv[0], "-midline-effects")){
-			argc--;
-			argv++;
-			enable_midline = true;
 		} else if (!strcmp(argv[0], "-enable-ym2151-irq")){
 			argc--;
 			argv++;
-			ym2151_irq_support = true;
+		} else if (!strcmp(argv[0], "-midline-effects") || !strcmp(argv[0], "-hw-exact")){
+			argc--;
+			argv++;
+			enable_midline = true;
+		} else if (!strcmp(argv[0], "-disable-ym2151-irq")){
+			argc--;
+			argv++;
+			ym2151_irq_support = false;
 		} else if (!strcmp(argv[0], "-c816")){
 			argc--;
 			argv++;
@@ -2005,6 +2091,9 @@ main(int argc, char **argv)
 			SDL_RWclose(f);
 		}
 	}
+	if (keymap_set) {
+		rtc_set_nvram_keymap(keymap);
+	}
 
 	if (sdcard_path) {
 		sdcard_set_path(sdcard_path);
@@ -2058,6 +2147,11 @@ main(int argc, char **argv)
 		// one: it is handed the open handle instead. The comma-separated load
 		// address, if there was one, has already been stripped above.
 		dbg_load_set_prg_path(prg_path);
+
+		if (sdcard_attached && !using_hostfs && prg_on_card(prg_file, prg_path)) {
+			// Device 8 is the card from power-on: no host filesystem at all.
+			prg_finished_loading = true;
+		}
 	}
 
 	if (bas_path) {
@@ -2505,6 +2599,136 @@ emscripten_main_loop(void) {
 	emulator_loop(NULL);
 }
 
+static void
+typing_begin(const char *text, bool wait_editor)
+{
+	typing = text;
+	type_wait_editor = wait_editor;
+	type_ev_n = type_ev_i = 0;
+	type_wait_ready = true;
+	type_after_cr = false;
+	type_last_at = clockticks6502 - (uint32_t)MHZ * TYPE_LAST_HOLD_US;
+	if (warp_pastes) machine_set_warp(true);
+}
+
+static void
+typing_end(void)
+{
+	if (typing && warp_pastes) machine_set_warp(warp_held);
+	typing = NULL;
+	type_ev_n = type_ev_i = 0;
+	free(type_buf);
+	type_buf = NULL;
+}
+
+// x16/type: text typed after anything still being typed.
+bool
+machine_type(const char *s)
+{
+	const char *rest = typing ? typing : "";
+	char *buf = malloc(strlen(rest) + strlen(s) + 1);
+	if (!buf) return false;
+	strcpy(buf, rest);
+	strcat(buf, s);
+	if (typing) {
+		free(type_buf);
+		type_buf = buf;
+		typing = buf;
+	} else {
+		typing_begin(buf, false);
+		type_buf = buf;
+	}
+	return true;
+}
+
+// Bytes not yet typed, counting a key part-way through as one.
+size_t
+machine_typing_left(void)
+{
+	if (!typing) return 0;
+	return strlen(typing) + (type_ev_i < type_ev_n ? 1 : 0);
+}
+
+// One key event at a time: the SMC queue empty and a frame since the last
+// event, the main key held before it is let go (longer for the last one).
+static void
+typing_step(void)
+{
+	if (!typing || input_log_mode == INPUT_LOG_REPLAYING) return;
+	uint32_t since = clockticks6502 - type_last_at;
+	if (type_ev_i < type_ev_n) {
+		const keytype_event_t *e = &type_ev[type_ev_i];
+		const keytype_event_t *prev = type_ev_i ? &type_ev[type_ev_i - 1] : NULL;
+		uint32_t wait_us = TYPE_GAP_US;
+		if (!e->down && prev && prev->down && prev->code == e->code) {
+			wait_us = *typing ? TYPE_HOLD_US : TYPE_LAST_HOLD_US;
+		}
+		if (i2c_kbd_buffer_count() || since < (uint32_t)MHZ * wait_us) return;
+		input_log_set_site(INPUT_SITE_POST);
+		i2c_kbd_buffer_add(e->down ? e->code : (e->code | 0x80));
+		input_log_set_site(INPUT_SITE_TOP);
+		type_last_at = clockticks6502;
+		if (++type_ev_i == type_ev_n && type_after_cr) type_wait_ready = true;
+		return;
+	}
+	if (!*typing) {
+		typing_end();
+		return;
+	}
+	if (type_wait_ready) {
+		// The screen editor blinks the cursor only while it waits for a key.
+		if ((type_wait_editor && RAM[BLNSW]) || BRAM[NDX - 0xa000] || i2c_kbd_buffer_count() ||
+		    since < (uint32_t)MHZ * TYPE_GAP_US) return;
+		type_wait_ready = false;
+	}
+
+	uint32_t c;
+	int e = 0;
+	const char *next;
+	if (typing[0] == '\\' && typing[1] == 'X' && typing[2] && typing[3]) {
+		uint8_t hi = strtol((char[]){typing[2], 0}, NULL, 16);
+		uint8_t lo = strtol((char[]){typing[3], 0}, NULL, 16);
+		c = hi << 4 | lo;
+		next = typing + 4;
+	} else {
+		next = utf8_decode((void *)typing, &c, &e);
+		c = iso8859_15_from_unicode(c);
+	}
+	if (!c || e) {
+		typing_end();
+		return;
+	}
+	if (c == 0x0A) {
+		if (type_after_cr) {
+			typing = next;
+			type_after_cr = false;
+			return;
+		}
+		c = 0x0D;
+	}
+	int n = keytype_events(BRAM, (uint8_t)c, type_ev);
+	if (!n && c >= 'a' && c <= 'z') n = keytype_events(BRAM, (uint8_t)(c - 0x20), type_ev);
+	if (!n) {
+		// No key types it in this layout: it can only be pasted.
+		if (BRAM[NDX - 0xa000] >= 10) return;
+		if (!type_warned) {
+			fprintf(stderr, "Typing: no key gives $%02X in this keyboard layout; pasted instead\n", (unsigned)c);
+			type_warned = true;
+		}
+		if (input_log_is_recording()) {
+			input_log_note_at(INPUT_SITE_POST, INPUT_EV_PASTE, (uint8_t)c, 0, 0);
+		}
+		machine_paste_feed((uint8_t)c);
+		typing = next;
+		type_after_cr = false;
+		return;
+	}
+	type_ev_n = n;
+	type_ev_i = 0;
+	type_after_cr = (c == 0x0D);
+	typing = next;
+}
+
 
 // Per-instruction KERNAL snooping and host-side plumbing: the $ffff
 // termination check, the -echo hook, mouse-cursor tracking, PRG auto-load and
@@ -2566,11 +2790,13 @@ emulator_post_step(void)
 			if (prg_file && !prg_done) {
 				int loadlen = 0;
 				// LOAD":*" will cause the IEEE library
-				// to load from "prg_file"
+				// to load from "prg_file"; a file on the SD card loads by name
+				const char *name = prg_card_name[0] ? prg_card_name : ":*";
+				int unit = prg_card_name[0] ? 8 : ieee_unit;
 				if (prg_override_start >= 0) {
-					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\":*\",%d,1,$%04X\r", ieee_unit, prg_override_start);
+					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\"%s\",%d,1,$%04X\r", name, unit, prg_override_start);
 				} else {
-					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\":*\",%d,1\r", ieee_unit);
+					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\"%s\",%d,1\r", name, unit);
 				}
 				paste_text = paste_text_data;
 				prg_done = true;
@@ -2589,7 +2815,11 @@ emulator_post_step(void)
 				test_init_complete=true;
 			}
 
-			if (paste_text) {
+			if (paste_text == paste_text_data && !testbench && !paste_start_text) {
+				// ...type it on the keyboard
+				typing_begin(paste_text, true);
+				paste_text = NULL;
+			} else if (paste_text) {
 				// ...paste BASIC code into the keyboard buffer
 				pasting_bas = true;
 				if (warp_pastes) machine_set_warp(true);
@@ -2630,6 +2860,7 @@ emulator_post_step(void)
 			}
 		}
 	}
+	typing_step();
 
 	return true;
 }
@@ -3385,6 +3616,7 @@ main_state_loaded(void)
 		if (warp_pastes) machine_set_warp(warp_held);
 	}
 	paste_text = NULL;
+	typing_end();
 	if (clipboard_buffer) {
 		SDL_free(clipboard_buffer);
 		clipboard_buffer = NULL;
