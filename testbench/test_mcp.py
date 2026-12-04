@@ -2468,6 +2468,23 @@ def test_typed_start():
                 got = mem_bytes(m, address=0x0400, length=2)
                 case(f"{label}: kbd_scan with IRQs off reads ${want[0]:02X}", got == want, got.hex())
 
+        prg_bytes = struct.pack("<H", 0x0801) + stub + code
+        for label, card_bytes, from_card in (("the card's copy", prg_bytes, True),
+                                             ("a different card copy", prg_bytes[:-1] + b"\xEA", False)):
+            image = os.path.join(tmp, "card.img")
+            fat32_image(image, name=b"BASIC   PRG", content=card_bytes)
+            with Mcp(["-sdcard", image, "-prg", basic, "-run"]) as m:
+                m.init()
+                deadline = time.time() + 30
+                while time.time() < deadline and mem_bytes(m, address=0x0401, length=1) != b"\x01":
+                    time.sleep(0.1)
+                got = mem_bytes(m, address=0x0400, length=2)
+                files = data(m.call("get_sdcard", files="all")).get("index", {}).get("files", [])
+                read = sum(f.get("bytesRead", 0) for f in files if f.get("path") == "/BASIC.PRG")
+                case(f"-sdcard, {label}: runs", got == b"\x0D\x01", got.hex())
+                case(f"-sdcard, {label}: {'loaded from' if from_card else 'not read from'} the card",
+                     (read > 0) == from_card, str(files)[:200])
+
         bas = os.path.join(tmp, "run.bas")
         with open(bas, "w") as f:
             f.write("10 POKE1024,13:POKE1025,1\n")
@@ -3749,8 +3766,8 @@ def test_perf_tools():
         dap.close()
 
 
-def fat32_image(path):
-    # MBR, one type 0x0C partition, 1 sector per cluster, /HELLO.PRG in cluster 3.
+def fat32_image(path, name=b"HELLO   PRG", content=b"\x01\x08\x00\x00"):
+    # MBR, one type 0x0C partition, 1 sector per cluster, one file of up to 512 bytes in cluster 3.
     start, reserved, clusters = 2048, 32, 66000
     fat_sectors = ((clusters + 2) * 4 + 511) // 512
     total = reserved + 2 * fat_sectors + clusters
@@ -3780,16 +3797,16 @@ def fat32_image(path):
     struct.pack_into("<IIII", fat, 0, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF, 0x0FFFFFFF)
 
     root = bytearray(512)
-    root[0:11] = b"HELLO   PRG"
+    root[0:11] = name
     root[11] = 0x20
     struct.pack_into("<HHI", root, 20, 0, 0, 0)
-    struct.pack_into("<HI", root, 26, 3, 4)
+    struct.pack_into("<HI", root, 26, 3, len(content))
 
     with open(path, "wb") as f:
         for lba, sector in ((0, mbr), (start, vbr), (start + 1, info), (start + 6, vbr),
                             (start + 7, info), (start + reserved, fat),
                             (start + reserved + fat_sectors, fat), (data_lba, root),
-                            (data_lba + 1, b"\x01\x08\x00\x00" + bytes(508))):
+                            (data_lba + 1, content + bytes(512 - len(content)))):
             f.seek(lba * 512)
             f.write(sector)
         f.truncate((start + total) * 512)

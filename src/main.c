@@ -34,6 +34,7 @@
 #include "smc.h"
 #include "vera_spi.h"
 #include "sdcard.h"
+#include "sdcard_fat.h"
 #include "ieee.h"
 #include "glue.h"
 #include "debugger.h"
@@ -998,6 +999,55 @@ void no_fluidsynth_warning(void)
 		fprintf(stderr, "Then rebuild x16emu from scratch.\n");
 		already_warned = true;
 	}
+}
+
+// The CMDR-DOS name of a file on the SD card with the same name and bytes as
+// the -prg file ("NAME.PRG" or "//DIR/:NAME.PRG"), so -prg loads it from the
+// card as a person would. Empty when the card has no such file.
+static char prg_card_name[512];
+
+static bool
+prg_on_card(SDL_RWops *f, const char *host_path)
+{
+	prg_card_name[0] = 0;
+	if (!sdcard_fat_ready()) return false;
+	const char *base = host_path;
+	for (const char *p = host_path; *p; p++) {
+		if (*p == '/' || *p == '\\') base = p + 1;
+	}
+	Sint64 size = SDL_RWsize(f);
+	if (size <= 0 || size > 0x200000) return false;
+	uint8_t *host = malloc((size_t)size), *card = malloc((size_t)size);
+	bool found = false, differs = false;
+	if (host && card && SDL_RWread(f, host, 1, (size_t)size) == (size_t)size) {
+		for (int i = 0; i < sdcard_fat_file_count() && !found; i++) {
+			const sdcard_fat_file_t *e = sdcard_fat_file_at(i);
+			const char *slash = strrchr(e->path, '/');
+			const char *name = slash ? slash + 1 : e->path;
+			if (e->is_dir || SDL_strcasecmp(name, base)) continue;
+			if (e->size != (uint32_t)size || !sdcard_fat_read(e, card, (uint32_t)size) ||
+			    memcmp(host, card, (size_t)size)) {
+				differs = true;
+				continue;
+			}
+			size_t dirlen = (size_t)(name - e->path);
+			if (dirlen <= 1) {
+				snprintf(prg_card_name, sizeof prg_card_name, "%s", name);
+			} else {
+				snprintf(prg_card_name, sizeof prg_card_name, "/%.*s:%s", (int)dirlen, e->path, name);
+			}
+			found = true;
+		}
+	}
+	SDL_RWseek(f, 0, RW_SEEK_SET);
+	free(host);
+	free(card);
+	if (found) {
+		printf("Loading %s from the SD card.\n", prg_card_name);
+	} else if (differs) {
+		printf("The SD card's %s differs from %s; loading the host file.\n", base, host_path);
+	}
+	return found;
 }
 
 int
@@ -2079,6 +2129,11 @@ main(int argc, char **argv)
 		// one: it is handed the open handle instead. The comma-separated load
 		// address, if there was one, has already been stripped above.
 		dbg_load_set_prg_path(prg_path);
+
+		if (sdcard_attached && !using_hostfs && prg_on_card(prg_file, prg_path)) {
+			// Device 8 is the card from power-on: no host filesystem at all.
+			prg_finished_loading = true;
+		}
 	}
 
 	if (bas_path) {
@@ -2685,11 +2740,13 @@ emulator_post_step(void)
 			if (prg_file && !prg_done) {
 				int loadlen = 0;
 				// LOAD":*" will cause the IEEE library
-				// to load from "prg_file"
+				// to load from "prg_file"; a file on the SD card loads by name
+				const char *name = prg_card_name[0] ? prg_card_name : ":*";
+				int unit = prg_card_name[0] ? 8 : ieee_unit;
 				if (prg_override_start >= 0) {
-					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\":*\",%d,1,$%04X\r", ieee_unit, prg_override_start);
+					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\"%s\",%d,1,$%04X\r", name, unit, prg_override_start);
 				} else {
-					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\":*\",%d,1\r", ieee_unit);
+					loadlen = snprintf(paste_text_data, sizeof(paste_text_data), "LOAD\"%s\",%d,1\r", name, unit);
 				}
 				paste_text = paste_text_data;
 				prg_done = true;
