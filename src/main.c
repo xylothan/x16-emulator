@@ -215,8 +215,8 @@ bool headless = false;
 bool hidden_windows = false;
 bool fullscreen = false;
 bool testbench = false;
-bool enable_midline = false;
-bool ym2151_irq_support = false;
+bool enable_midline = true;
+bool ym2151_irq_support = true;
 char *cartridge_path = NULL;
 
 bool has_midi_card = false;
@@ -924,14 +924,15 @@ usage()
 	printf("\t8 MHz. Valid values are in the range of 1-40, inclusive. This option\n");
 	printf("\tis meant mainly for benchmarking, and may not reflect accurate\n");
 	printf("\thardware behavior.\n");
-	printf("-midline-effects\n");
-	printf("\tCompose each scanline as the beam advances. Register and palette\n");
-	printf("\twrites split a line at the right pixel without it; this also covers\n");
-	printf("\tpalette writes through the FX cache. Requires a fast host CPU and a\n");
-	printf("\tRelease build; a Debug build falls behind real time with it.\n");
-	printf("-enable-ym2151-irq\n");
-	printf("\tConnect the YM2151 IRQ source to the emulated CPU. This option increases\n");
-	printf("\tCPU usage as audio render is triggered for every CPU instruction.\n");
+	printf("-no-midline-effects\n");
+	printf("\tDo not compose each scanline as the beam advances. Register and\n");
+	printf("\tpalette writes still split a line at the right pixel; other VRAM\n");
+	printf("\twrites and palette writes through the FX cache do not.\n");
+	printf("\tLess host CPU; a Debug build falls behind real time without it.\n");
+	printf("-disable-ym2151-irq\n");
+	printf("\tDisconnect the YM2151 IRQ from the emulated CPU, which hardware does\n");
+	printf("\tnot. Less host CPU: the YM2151 is otherwise rendered every instruction.\n");
+	printf("\t-midline-effects and -enable-ym2151-irq are accepted and do nothing.\n");
 	printf("-c02\n");
 	printf("\tRun the emulator under an emulated 65C02 (default)\n");
 	printf("-c816\n");
@@ -1945,14 +1946,17 @@ main(int argc, char **argv)
 			}
 			argc--;
 			argv++;
-		} else if (!strcmp(argv[0], "-midline-effects")){
+		} else if (!strcmp(argv[0], "-midline-effects") || !strcmp(argv[0], "-enable-ym2151-irq")){
 			argc--;
 			argv++;
-			enable_midline = true;
-		} else if (!strcmp(argv[0], "-enable-ym2151-irq")){
+		} else if (!strcmp(argv[0], "-no-midline-effects")){
 			argc--;
 			argv++;
-			ym2151_irq_support = true;
+			enable_midline = false;
+		} else if (!strcmp(argv[0], "-disable-ym2151-irq")){
+			argc--;
+			argv++;
+			ym2151_irq_support = false;
 		} else if (!strcmp(argv[0], "-c816")){
 			argc--;
 			argv++;

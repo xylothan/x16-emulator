@@ -68,7 +68,7 @@ extern bool no_ieee_intercept;
 // over DAP (x16/status) so a state's writer can still be traced.
 
 #define SAVESTATE_LAYOUT_VERSION  1
-#define SAVESTATE_MACHINE_VERSION 33
+#define SAVESTATE_MACHINE_VERSION 34
 
 extern const char x16_source_id[];
 
@@ -295,13 +295,13 @@ current_shape(shape_field *out)
 	out[n++] = (shape_field){ "low RAM banks", num_banks };
 	out[n++] = (shape_field){ "banked RAM (-ram)", num_ram_banks };
 	out[n++] = (shape_field){ "second VIA (-via2)", has_via2 };
-	out[n++] = (shape_field){ "YM2151 IRQ (-enable-ym2151-irq)", ym2151_irq_support };
+	out[n++] = (shape_field){ "YM2151 IRQ (-disable-ym2151-irq)", ym2151_irq_support };
 	out[n++] = (shape_field){ "serial bus (-serial)", has_serial };
 	out[n++] = (shape_field){ "MIDI card (-midicard)", has_midi_card };
 	out[n++] = (shape_field){ "cartridge (-cart)", CART != NULL };
 	out[n++] = (shape_field){ "Gen 2 machine", is_gen2 };
 	out[n++] = (shape_field){ "-testbench", headless };
-	out[n++] = (shape_field){ "mid-line effects (-midline-effects)", enable_midline };
+	out[n++] = (shape_field){ "mid-line effects (-no-midline-effects)", enable_midline };
 	out[n++] = (shape_field){ "host filesystem (-nohostfs)", !no_ieee_intercept };
 	out[n++] = (shape_field){ "host filesystem in use", using_hostfs };
 	out[n++] = (shape_field){ "SD card (-sdcard)", sdcard_attached };
