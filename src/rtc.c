@@ -200,6 +200,48 @@ rtc_step(int c)
 	}
 }
 
+// The KERNAL's NVRAM area starts at RTC $40: byte 0 selects the profile, 1-13
+// and 14-26 are the two profiles (mode, DC_VIDEO, HSCALE, VSCALE, BORDER,
+// HSTART, HSTOP, VSTART, VSTOP, colour, layout, typematic; layout 0 is none,
+// else layout + 1), $1F is the 8-bit sum of $00-$1E.
+#define KNV (0x40 - 0x20)
+
+static uint8_t
+knv_sum(void)
+{
+	uint8_t sum = 0;
+	for (int i = 0; i < 0x1F; i++) sum += nvram[KNV + i];
+	return sum;
+}
+
+// What CINT replaces with its defaults (x16-rom kernal/drivers/x16/screen.s,
+// screen_set_mode_from_nvram): a bad checksum, or a profile with no output,
+// no layer 1, or a zero scale, HSTOP or VSTOP.
+static bool
+knv_usable(void)
+{
+	if (knv_sum() != nvram[KNV + 0x1F]) return false;
+	const uint8_t *p = &nvram[KNV + ((nvram[KNV] & 1) ? 13 : 0)];
+	return (p[2] & 3) && (p[2] & 0x20) && p[3] && p[4] && p[7] && p[9];
+}
+
+void
+rtc_set_nvram_keymap(uint8_t layout)
+{
+	// screen_set_default_nvram's @defaults.
+	static const uint8_t defaults[0x1F] = {
+		0x00,
+		0x00, 0x21, 0x80, 0x80, 0x00, 0x00, 0xA0, 0x00, 0xF0, 0x61, 0x00, 0x00, 0x00,
+		0x03, 0x29, 0x40, 0x40, 0x00, 0x00, 0xA0, 0x00, 0xF0, 0x61, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00,
+	};
+	if (!knv_usable()) {
+		for (int i = 0; i < 0x1F; i++) nvram[KNV + i] = defaults[i];
+	}
+	nvram[KNV + ((nvram[KNV] & 1) ? 24 : 11)] = layout + 1;
+	nvram[KNV + 0x1F] = knv_sum();
+}
+
 static uint8_t
 reg_read(uint8_t a)
 {

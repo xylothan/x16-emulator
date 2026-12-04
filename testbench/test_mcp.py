@@ -2442,6 +2442,24 @@ def test_load_prg():
             case("a missing file is refused", is_error(m.call("load_prg", path=os.path.join(tmp, "no.prg"))))
 
 
+def test_keymap_nvram():
+    print("-keymap is stored in the NVRAM")
+    tables = {}
+    for keymap in ("en-us", "de"):
+        with Mcp(["-keymap", keymap]) as m:
+            m.init()
+            time.sleep(3)
+            nv = bytes.fromhex(data(m.call("get_io_state", device="rtc"))["rtc"]["nvram"])
+            k = nv[0x20:0x40]
+            want = {"en-us": 1, "de": 5}[keymap]
+            case(f"{keymap}: profile 0 layout byte", k[11] == want, f"{k[11]:02X}")
+            case(f"{keymap}: checksum", k[0x1F] == sum(k[:0x1F]) & 0xFF, k.hex())
+            tables[keymap] = mem_bytes(m, address=0xA000, length=0x80, bank=0)
+    us, de = tables["en-us"], tables["de"]
+    case("de: the KERNAL's table swaps Y and Z",
+         b"Z" in us and de[us.index(b"Z")] == ord("Y"), de.hex())
+
+
 def test_typed_start():
     print("-prg/-bas/-run text is typed as keys")
     # SEI, JSR $FF9F (kbd_scan), JSR $FFE4 (GETIN), STA $0400, flag $0401, CLI, RTS
@@ -5759,6 +5777,7 @@ def main():
                  test_vram_watch, test_read_watch, test_symbols,
                  test_hash_memory, test_search_memory, test_dump_memory, test_warp, test_mouse, test_load_prg,
                  test_typed_start,
+                 test_keymap_nvram,
                  test_client_format, test_call_stack, test_c_locals, test_sources, test_source_fifo, test_dbg_fifo,
                  test_read_paths,
                  test_perf_tools, test_device_stats, test_enable_breakpoint, test_enable_per_owner,

@@ -204,6 +204,7 @@ uint8_t *fsroot_path = NULL;
 bool fsroot_given = false;
 uint8_t *startin_path = NULL;
 uint8_t keymap = 0; // KERNAL's default
+static bool keymap_set = false;
 int window_scale = 1;
 float screen_x_scale = 1.0;
 float window_opacity = 1.0;
@@ -671,7 +672,8 @@ usage()
 	printf("\tSpecify NVRAM image. By default, the machine starts with\n");
 	printf("\tempty NVRAM and does not save it to disk.\n");
 	printf("-keymap <keymap>\n");
-	printf("\tEnable a specific keyboard layout decode table.\n");
+	printf("\tStore a keyboard layout in the NVRAM's active profile, as the\n");
+	printf("\tKERNAL's menu does; it overrides the one in -nvram's file.\n");
 	printf("-sdcard <sdcard.img>\n");
 	printf("\tSpecify SD card image (partition map + FAT32)\n");
 	printf("-cart <crtfile.crt>\n");
@@ -1144,6 +1146,7 @@ main(int argc, char **argv)
 				if (!strcmp(argv[0], keymaps[i])) {
 					found = true;
 					keymap = i;
+					keymap_set = true;
 				}
 			}
 			if (!found) {
@@ -2075,6 +2078,9 @@ main(int argc, char **argv)
 			SDL_RWread(f, nvram, 1, sizeof(nvram));
 			SDL_RWclose(f);
 		}
+	}
+	if (keymap_set) {
+		rtc_set_nvram_keymap(keymap);
 	}
 
 	if (sdcard_path) {
