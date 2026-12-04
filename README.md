@@ -236,8 +236,8 @@ open, and `-EmuArgs '-prg','A.PRG','-run'` to pass arguments through to the emul
 
 > [!IMPORTANT]
 > The Debug build is for debugging the emulator itself. It is unoptimised and does not keep up with
-> real time under load, especially with mid-line effects (on unless `-no-midline-effects`), which
-> redraw the current scanline on every VRAM write. When it falls behind, audio crackles and timing figures are wrong. Run and
+> real time under load, especially with `-midline-effects`, which redraws the current scanline on
+> every VRAM write. When it falls behind, audio crackles and timing figures are wrong. Run and
 > measure programs, including with the ImGui debugger, on the Release build.
 
 Two things it exists to save you from: the CMake on `PATH` is often older than the installed
@@ -1356,7 +1356,7 @@ that saved it:
   same;
 * the same **ROM** and **cartridge**, which a state does not hold;
 * the same **configuration**: CPU, `-mhz`, `-ram`, `-via2`, `-disable-ym2151-irq`,
-  `-no-midline-effects`, hostfs on or off, and an SD card attached or not.
+  `-midline-effects`, hostfs on or off, and an SD card attached or not.
 
 A state saved by another **machine version** (a second number in `src/savestate.c`, raised when
 a change alters how the emulated machine behaves) still means what it did, but the machine would

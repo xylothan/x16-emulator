@@ -301,7 +301,7 @@ current_shape(shape_field *out)
 	out[n++] = (shape_field){ "cartridge (-cart)", CART != NULL };
 	out[n++] = (shape_field){ "Gen 2 machine", is_gen2 };
 	out[n++] = (shape_field){ "-testbench", headless };
-	out[n++] = (shape_field){ "mid-line effects (-no-midline-effects)", enable_midline };
+	out[n++] = (shape_field){ "mid-line effects (-midline-effects)", enable_midline };
 	out[n++] = (shape_field){ "host filesystem (-nohostfs)", !no_ieee_intercept };
 	out[n++] = (shape_field){ "host filesystem in use", using_hostfs };
 	out[n++] = (shape_field){ "SD card (-sdcard)", sdcard_attached };
