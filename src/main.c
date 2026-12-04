@@ -146,6 +146,11 @@ static keytype_event_t type_ev[KEYTYPE_MAX_EVENTS];
 static int type_ev_n, type_ev_i;
 static bool type_wait_ready, type_after_cr, type_warned;
 static uint32_t type_last_at;
+// x16/type's text, which typing points into. Without type_wait_editor, a line
+// starts once the keys before it are taken (SMC queue and KEYD empty): a
+// running program never blinks the editor's cursor.
+static char *type_buf = NULL;
+static bool type_wait_editor;
 
 uint16_t num_banks = 1;
 uint16_t num_ram_banks = 64; // 512 KB default
@@ -2595,9 +2600,10 @@ emscripten_main_loop(void) {
 }
 
 static void
-typing_begin(const char *text)
+typing_begin(const char *text, bool wait_editor)
 {
 	typing = text;
+	type_wait_editor = wait_editor;
 	type_ev_n = type_ev_i = 0;
 	type_wait_ready = true;
 	type_after_cr = false;
@@ -2611,6 +2617,36 @@ typing_end(void)
 	if (typing && warp_pastes) machine_set_warp(warp_held);
 	typing = NULL;
 	type_ev_n = type_ev_i = 0;
+	free(type_buf);
+	type_buf = NULL;
+}
+
+// x16/type: text typed after anything still being typed.
+bool
+machine_type(const char *s)
+{
+	const char *rest = typing ? typing : "";
+	char *buf = malloc(strlen(rest) + strlen(s) + 1);
+	if (!buf) return false;
+	strcpy(buf, rest);
+	strcat(buf, s);
+	if (typing) {
+		free(type_buf);
+		type_buf = buf;
+		typing = buf;
+	} else {
+		typing_begin(buf, false);
+		type_buf = buf;
+	}
+	return true;
+}
+
+// Bytes not yet typed, counting a key part-way through as one.
+size_t
+machine_typing_left(void)
+{
+	if (!typing) return 0;
+	return strlen(typing) + (type_ev_i < type_ev_n ? 1 : 0);
 }
 
 // One key event at a time: the SMC queue empty and a frame since the last
@@ -2641,7 +2677,8 @@ typing_step(void)
 	}
 	if (type_wait_ready) {
 		// The screen editor blinks the cursor only while it waits for a key.
-		if (RAM[BLNSW] || BRAM[NDX - 0xa000] || i2c_kbd_buffer_count() || since < (uint32_t)MHZ * TYPE_GAP_US) return;
+		if ((type_wait_editor && RAM[BLNSW]) || BRAM[NDX - 0xa000] || i2c_kbd_buffer_count() ||
+		    since < (uint32_t)MHZ * TYPE_GAP_US) return;
 		type_wait_ready = false;
 	}
 
@@ -2780,7 +2817,7 @@ emulator_post_step(void)
 
 			if (paste_text == paste_text_data && !testbench && !paste_start_text) {
 				// ...type it on the keyboard
-				typing_begin(paste_text);
+				typing_begin(paste_text, true);
 				paste_text = NULL;
 			} else if (paste_text) {
 				// ...paste BASIC code into the keyboard buffer

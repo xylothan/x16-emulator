@@ -1258,7 +1258,7 @@ runs of a game practical:
 | Command | Arguments | Effect |
 | --- | --- | --- |
 | `x16/sendKey` | `key` (SDL key name like `"Return"`/`"A"`/`"Left"`, or a numeric scancode), `action` (`"press"` (default), `"down"`, `"up"`), optional `modifiers` (array of key names held around the key) | Injects a key event through the same path as a physical key press. |
-| `x16/type` | `text` (string) | Types a string into the KERNAL keyboard buffer, like a clipboard paste. Ideal for BASIC lines and filenames; supports the `\Xnn` hex escape. |
+| `x16/type` | `text` (string), `paste` (bool) | Types a string as key presses through the SMC keyboard queue, one PS/2 code per frame in the KERNAL's active layout, after anything still being typed; `x16/status`'s `typing` counts the bytes left. Supports the `\Xnn` hex escape. `paste: true` puts it in the KERNAL keyboard buffer at once instead, like a clipboard paste. |
 | `x16/joystick` | `index` (port 0–3), `buttons` (array of `up`, `down`, `left`, `right`, `a`, `b`, `x`, `y`, `start`, `select`, `l`, `r`), optional `mask` (raw 16-bit active-low), `enabled` (`false` releases the port back to a physical controller; `true` on its own connects one with nothing held) | Holds or releases a virtual SNES controller. Buttons not listed are released, so one request sets the whole held state. |
 
 `x16/joystick` needs no gamepad and no `-joy1`..`-joy4` flag: driving a port enables it, so a

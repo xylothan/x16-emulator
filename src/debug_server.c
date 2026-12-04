@@ -3484,22 +3484,29 @@ static int handle_x16_send_key(int seq, cJSON *args) {
 
 // ─── Custom: x16/type — type a UTF-8/PETSCII string into the keyboard ──
 //
-// Arguments: text — the string to type. Routed through the same path as a
-// clipboard paste, so it lands in the KERNAL keyboard buffer (ideal for BASIC
-// lines, filenames, etc.). Supports the "\Xnn" hex escape the paste path does.
+// Arguments: text — the string to type, as key presses through the SMC
+// keyboard queue in the KERNAL's active layout, one PS/2 code per frame, after
+// anything still being typed. "\Xnn" is a raw byte. paste: true puts it in the
+// KERNAL keyboard buffer instead, as a clipboard paste does. x16/status's
+// "typing" counts the bytes still to type.
 static int handle_x16_type(int seq, cJSON *args) {
     cJSON *text_item = args ? cJSON_GetObjectItemCaseSensitive(args, "text") : NULL;
     if (!text_item || !cJSON_IsString(text_item)) {
         send_dap_error_response(seq, "x16/type", "missing 'text'");
         return 0;
     }
-    // machine_paste takes ownership and frees with SDL_free when handle_free=true.
-    char *copy = SDL_strdup(text_item->valuestring);
-    if (!copy) {
+    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(args, "paste"))) {
+        // machine_paste takes ownership and frees with SDL_free when handle_free=true.
+        char *copy = SDL_strdup(text_item->valuestring);
+        if (!copy) {
+            send_dap_error_response(seq, "x16/type", "out of memory");
+            return 0;
+        }
+        machine_paste(copy, true);
+    } else if (!machine_type(text_item->valuestring)) {
         send_dap_error_response(seq, "x16/type", "out of memory");
         return 0;
     }
-    machine_paste(copy, true);
 
     cJSON *body = cJSON_CreateObject();
     cJSON_AddNumberToObject(body, "length", (double)strlen(text_item->valuestring));
@@ -3779,6 +3786,7 @@ static int handle_x16_status(int seq, cJSON *args) {
     cJSON_AddBoolToObject(body, "atFrameBoundary",
                           paused && frame_end_seen && clockticks6502 == frame_end_ticks);
     cJSON_AddBoolToObject(body, "deterministic", deterministic_mode);
+    cJSON_AddNumberToObject(body, "typing", (double)machine_typing_left());
     if (random_seed_set) cJSON_AddNumberToObject(body, "seed", random_seed);
     else                 cJSON_AddNullToObject(body, "seed");
     // Which states this build loads: those of the same layout. One from another

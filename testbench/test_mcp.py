@@ -2061,6 +2061,14 @@ def wait_basic(m, secs=20):
     return False
 
 
+def type_and_wait(m, text, secs=30):
+    m.call("type_text", text=text)
+    end = time.time() + secs
+    while time.time() < end and data(m.call("get_status")).get("typing"):
+        time.sleep(0.05)
+    time.sleep(0.3)
+
+
 def mem_bytes(m, **where):
     return bytes.fromhex(data(m.call("read_memory", **where)).get("hex", "").replace(" ", ""))
 
@@ -2330,12 +2338,10 @@ def test_warp():
         case("starts off", not warp_on(m))
         case("on", data(m.call("set_warp", enabled=True)).get("enabled") is True and warp_on(m))
         case("on again stays on", data(m.call("set_warp", enabled=True)).get("enabled") is True and warp_on(m))
-        m.call("type_text", text="A=1\r")
-        time.sleep(1.0)
+        type_and_wait(m, text="A=1\r")
         case("the end of a paste leaves a client's warp on", warp_on(m))
         case("off", data(m.call("set_warp", enabled=False)).get("enabled") is False and not warp_on(m))
-        m.call("type_text", text="A=2\r")
-        time.sleep(2.0)
+        type_and_wait(m, text="A=2\r")
         case("off stays off after a paste", not warp_on(m))
         case("enabled is required", is_error(m.call("set_warp")))
         case("and must be a boolean", is_error(m.call("set_warp", enabled=1)))
@@ -2348,17 +2354,14 @@ def test_mouse():
         case("basic is up", wait_basic(m))
         d = data(m.call("mouse"))
         case("reports with the KERNAL mouse off", d.get("kernalMouse") is False and d.get("buttons") == [], str(d))
-        m.call("type_text", text="MOUSE 1\r")
-        time.sleep(0.6)
+        type_and_wait(m, text="MOUSE 1\r")
         sample = "POKE1024,MX/4:POKE1025,MY/4:POKE1026,MB\r"
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         x0, y0, b0 = mem_bytes(m, address=0x0400, length=3)
         d = data(m.call("mouse", dx=80, dy=40, buttons=["left"]))
         case("the reply has the state", d.get("buttons") == ["left"] and d.get("kernalMouse") is True, str(d))
         time.sleep(0.4)
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         x1, y1, b1 = mem_bytes(m, address=0x0400, length=3)
         case("the program sees it move right", x1 > x0, f"{x0} -> {x1}")
         case("and down", y1 > y0, f"{y0} -> {y1}")
@@ -2367,8 +2370,7 @@ def test_mouse():
         case("a move alone keeps the buttons", d.get("buttons") == ["left"], str(d))
         m.call("mouse", buttons=[])
         time.sleep(0.4)
-        m.call("type_text", text=sample)
-        time.sleep(0.6)
+        type_and_wait(m, text=sample)
         case("an empty list releases", mem_bytes(m, address=0x0402, length=1)[0] == 0)
         case("a big move is refused", is_error(m.call("mouse", dx=300)))
         case("an unknown button is refused", is_error(m.call("mouse", buttons=["fourth"])))
@@ -2440,6 +2442,33 @@ def test_load_prg():
                 f.write(b"\x00")
             case("a file too short is refused", is_error(m.call("load_prg", path=short)))
             case("a missing file is refused", is_error(m.call("load_prg", path=os.path.join(tmp, "no.prg"))))
+
+
+def test_type_text():
+    print("type_text types keys")
+    with Mcp() as m:
+        m.init()
+        case("basic is up", wait_basic(m))
+        m.call("pause")
+        m.call("type_text", text="POKE1024,65\r")
+        ndx = mem_bytes(m, address=0xA80A, length=1, bank=0)[0]
+        left = data(m.call("get_status")).get("typing")
+        case("typed: nothing in the KERNAL buffer yet", ndx == 0, str(ndx))
+        case("typed: get_status counts what is left", left == 12, str(left))
+        m.call("continue")
+        end = time.time() + 30
+        while time.time() < end and data(m.call("get_status")).get("typing"):
+            time.sleep(0.05)
+        time.sleep(0.3)
+        case("typed: BASIC ran it", mem_bytes(m, address=0x0400, length=1) == b"A")
+        type_and_wait(m, "POKE1024,66:")
+        type_and_wait(m, "POKE1025,67\r")
+        case("a second call types after the first", mem_bytes(m, address=0x0400, length=2) == b"BC")
+        m.call("type_text", text="POKE1024,68\r", paste=True)
+        left = data(m.call("get_status")).get("typing")
+        time.sleep(1)
+        case("paste: nothing to type", left == 0, str(left))
+        case("paste: BASIC ran it", mem_bytes(m, address=0x0400, length=1) == b"D")
 
 
 def test_keymap_nvram():
@@ -5777,6 +5806,7 @@ def main():
                  test_vram_watch, test_read_watch, test_symbols,
                  test_hash_memory, test_search_memory, test_dump_memory, test_warp, test_mouse, test_load_prg,
                  test_typed_start,
+                 test_type_text,
                  test_keymap_nvram,
                  test_client_format, test_call_stack, test_c_locals, test_sources, test_source_fifo, test_dbg_fifo,
                  test_read_paths,

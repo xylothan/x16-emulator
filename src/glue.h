@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <SDL.h>
 
 #include "cpu/registers.h"
@@ -111,6 +112,8 @@ extern void machine_reset();
 extern void machine_nmi();
 extern void machine_paste(char *text, bool handle_free);
 extern void machine_paste_feed(uint8_t c);
+extern bool machine_type(const char *text);
+extern size_t machine_typing_left(void);
 extern void machine_set_warp(bool on);
 void machine_toggle_warp();
 extern void init_audio();

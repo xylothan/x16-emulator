@@ -2053,7 +2053,8 @@ typedef struct {
 
 static const mcp_tool_t tools[] = {
     { "get_status",
-      "Is the machine paused, on which frame, and at how many cycles.",
+      "Is the machine paused, on which frame, and at how many cycles; 'typing' is how many bytes "
+      "type_text has still to type.",
       NO_ARGS, TOOL_READ, tool_get_status },
     { "pause",
       "Stop the machine. A paused machine stays paused until a client resumes it.",
@@ -2351,9 +2352,12 @@ static const mcp_tool_t tools[] = {
       "},\"additionalProperties\":false}",
       TOOL_READ, tool_source_location },
     { "type_text",
-      "Type text into the keyboard buffer, as a paste does. \\Xnn is a raw PETSCII byte. "
-      "The machine has to be running to read it.",
-      "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},"
+      "Type text as key presses, as a person would: PS/2 codes through the SMC, one a frame, in "
+      "the KERNAL's active layout, after anything still being typed. \\Xnn is a raw PETSCII byte. "
+      "get_status's 'typing' counts the bytes still to type. paste: true puts the text in the "
+      "KERNAL keyboard buffer at once instead. The machine has to be running to read it.",
+      "{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"},"
+      "\"paste\":{\"type\":\"boolean\"}},"
       "\"required\":[\"text\"],\"additionalProperties\":false}",
       TOOL_CONTROL, tool_type_text },
     { "send_key",
