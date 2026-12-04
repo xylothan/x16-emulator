@@ -1,8 +1,8 @@
 name: Add common package files
 description: >-
-  Copies the SD card image, the ROM and its symbols into a package directory
-  and stamps it with the build identifier. The README and x16-docs PDFs are
-  added by publish.
+  Copies the SD card image, the ROM and its symbols and the third-party notices
+  into a package directory and stamps it with the build identifier. The README
+  and x16-docs PDFs are added by publish.
 
 inputs:
   dir:
@@ -29,5 +29,6 @@ runs:
         set -euo pipefail
         mkdir -p "$PKG_DIR"
         cp sdcard.img.zip "$ROM_DIR/rom.bin" "$ROM_DIR"/*.sym "$PKG_DIR/"
+        cp THIRD-PARTY-NOTICES.txt "$PKG_DIR/"
         printf '%s\n' "$BUILD_VERSION" > "$PKG_DIR/BUILD_VERSION.txt"
         ls -l "$PKG_DIR"

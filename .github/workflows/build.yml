@@ -794,6 +794,7 @@ jobs:
           mkdir emu_binaries/webassembly
           cp webassembly/styles.css webassembly/main.js webassembly/jszip.min.js emu_binaries/webassembly/
           file emu_binaries/*
+          cp THIRD-PARTY-NOTICES.txt emu_binaries/
           printf '%s\n' '${{ needs.version.outputs.build }}' > emu_binaries/BUILD_VERSION.txt
       - uses: actions/upload-artifact@v7
         with:
