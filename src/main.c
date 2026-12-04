@@ -132,6 +132,14 @@ char *clipboard_buffer = NULL;
 char paste_text_data[65536];
 bool pasting_bas = false;
 
+// -run types RUN (or SYS) by paste and then presses Return as a key, through
+// the SMC like a keyboard, so the program starts with the keyboard state a
+// typed RUN leaves: the KERNAL last fetched a Return key-down.
+#define RUN_RETURN_HOLD_US 100000
+static bool run_return_armed = false;
+static enum { RUN_RETURN_IDLE, RUN_RETURN_WAIT, RUN_RETURN_HELD } run_return = RUN_RETURN_IDLE;
+static uint32_t run_return_down_at;
+
 uint16_t num_banks = 1;
 uint16_t num_ram_banks = 64; // 512 KB default
 
@@ -708,7 +716,8 @@ usage()
 	printf("\tInject a BASIC program in ASCII encoding through the\n");
 	printf("\tkeyboard.\n");
 	printf("-run\n");
-	printf("\tStart the -prg/-bas program using RUN\n");
+	printf("\tStart the -prg/-bas program using RUN. RUN is typed into the\n");
+	printf("\tkeyboard buffer and Return is pressed as a key, as when typed.\n");
 	printf("-warp\n");
 	printf("\tEnable warp mode, run emulator as fast as possible.\n");
 	printf("-rewind\n");
@@ -2069,7 +2078,8 @@ main(int argc, char **argv)
 		paste_text = paste_text_data;
 		size_t paste_size = SDL_RWread(bas_file, paste_text, 1, sizeof(paste_text_data) - 1);
 		if (run_after_load) {
-			strncpy(paste_text + paste_size, "\rRUN\r", sizeof(paste_text_data) - paste_size);
+			strncpy(paste_text + paste_size, "\rRUN", sizeof(paste_text_data) - paste_size);
+			run_return_armed = true;
 		} else {
 			paste_text[paste_size] = 0;
 		}
@@ -2577,10 +2587,11 @@ emulator_post_step(void)
 
 				if (run_after_load) {
 					if (prg_override_start >= 0) {
-						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "SYS$%04X\r", prg_override_start);
+						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "SYS$%04X", prg_override_start);
 					} else {
-						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "RUN\r");
+						snprintf(paste_text_data + loadlen, sizeof(paste_text_data) - loadlen, "RUN");
 					}
+					run_return_armed = true;
 				}
 			}
 			else if (testbench && !test_init_complete){
@@ -2593,6 +2604,10 @@ emulator_post_step(void)
 				// ...paste BASIC code into the keyboard buffer
 				pasting_bas = true;
 				if (warp_pastes) machine_set_warp(true);
+				if (run_return_armed) {
+					run_return_armed = false;
+					run_return = RUN_RETURN_WAIT;
+				}
 			}
 		}
 
@@ -2628,6 +2643,19 @@ emulator_post_step(void)
 				SDL_free(clipboard_buffer);
 				clipboard_buffer = NULL;
 			}
+		}
+	}
+	if (run_return != RUN_RETURN_IDLE && !pasting_bas && input_log_mode != INPUT_LOG_REPLAYING) {
+		if (run_return == RUN_RETURN_WAIT) {
+			// Once BASIC has taken the pasted text, as after typing it.
+			if (BRAM[NDX - 0xa000] == 0) {
+				handle_keyboard(true, SDLK_RETURN, SDL_SCANCODE_RETURN);
+				run_return_down_at = clockticks6502;
+				run_return = RUN_RETURN_HELD;
+			}
+		} else if ((uint32_t)(clockticks6502 - run_return_down_at) >= (uint32_t)MHZ * RUN_RETURN_HOLD_US) {
+			handle_keyboard(false, SDLK_RETURN, SDL_SCANCODE_RETURN);
+			run_return = RUN_RETURN_IDLE;
 		}
 	}
 
@@ -3385,6 +3413,8 @@ main_state_loaded(void)
 		if (warp_pastes) machine_set_warp(warp_held);
 	}
 	paste_text = NULL;
+	run_return_armed = false;
+	run_return = RUN_RETURN_IDLE;
 	if (clipboard_buffer) {
 		SDL_free(clipboard_buffer);
 		clipboard_buffer = NULL;

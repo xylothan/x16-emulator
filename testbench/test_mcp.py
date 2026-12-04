@@ -2442,6 +2442,30 @@ def test_load_prg():
             case("a missing file is refused", is_error(m.call("load_prg", path=os.path.join(tmp, "no.prg"))))
 
 
+def test_run_return():
+    print("-run presses Return as a key")
+    # SEI, JSR $FF9F (kbd_scan), JSR $FFE4 (GETIN), STA $0400, flag $0401, CLI, RTS
+    code = bytes([0x78, 0x20, 0x9F, 0xFF, 0x20, 0xE4, 0xFF, 0x8D, 0x00, 0x04,
+                  0xA9, 0x01, 0x8D, 0x01, 0x04, 0x58, 0x60])
+    # 10 SYS2061
+    stub = bytes([0x0B, 0x08, 0x0A, 0x00, 0x9E]) + b"2061" + bytes([0x00, 0x00, 0x00])
+    with tempfile.TemporaryDirectory() as tmp:
+        basic = os.path.join(tmp, "basic.prg")
+        with open(basic, "wb") as f:
+            f.write(struct.pack("<H", 0x0801) + stub + code)
+        raw = os.path.join(tmp, "raw.prg")
+        with open(raw, "wb") as f:
+            f.write(struct.pack("<H", 0x6000) + code)
+        for label, prg in (("RUN", basic), ("SYS", raw + ",6000")):
+            with Mcp(["-fsroot", tmp, "-prg", prg, "-run"]) as m:
+                m.init()
+                deadline = time.time() + 20
+                while time.time() < deadline and mem_bytes(m, address=0x0401, length=1) != b"\x01":
+                    time.sleep(0.1)
+                got = mem_bytes(m, address=0x0400, length=2)
+                case(f"{label}: kbd_scan with IRQs off sees the Return key-down", got == b"\x0D\x01", got.hex())
+
+
 def test_source_fifo():
     print("debug info naming a FIFO")
     if not hasattr(os, "mkfifo"):
@@ -5690,6 +5714,7 @@ def main():
                  test_http, test_lease, test_vision, test_vera_state, test_stop_details,
                  test_vram_watch, test_read_watch, test_symbols,
                  test_hash_memory, test_search_memory, test_dump_memory, test_warp, test_mouse, test_load_prg,
+                 test_run_return,
                  test_client_format, test_call_stack, test_c_locals, test_sources, test_source_fifo, test_dbg_fifo,
                  test_read_paths,
                  test_perf_tools, test_device_stats, test_enable_breakpoint, test_enable_per_owner,
