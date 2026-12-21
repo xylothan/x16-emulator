@@ -592,7 +592,7 @@ via1_pa(void)
 {
 	return (~via[0].registers[3] & i2c_port.data_out) |					//I2C Data: PA0=1 if DDR bit is 0 (input) and data_out is 1; usage of data_out and data_in is a bit confusing...
 		(via[0].registers[3] & i2c_port.data_in) |						//I2C Data: PA0=1 if DDR bit is 1 (output) and data_in is 1
-		(~via[0].registers[3] & I2C_CLK_MASK ) |						//I2C Clock: PA1=1 if DDR bit is 0 (input), simulating an input pull-up
+		(~via[0].registers[3] & (i2c_scl_held() ? 0 : I2C_CLK_MASK)) |	//I2C Clock: PA1=1 if DDR bit is 0 (input), simulating an input pull-up, unless the SMC holds it
 		(via[0].registers[3] & i2c_port.clk_in) |						//I2C Clock: PA1=1 if DDR bit is 1 (output) and clk_in is 1, simulating a pin driven by the VIA
 		Joystick_data;
 }
@@ -648,6 +648,7 @@ via1_write(uint8_t reg, uint8_t value)
 		const uint8_t pa = via[0].registers[1] | ~via[0].registers[3];
 		i2c_port.data_in = pa & I2C_DATA_MASK;										//Sets data_in = 1 if the corresponding DDR bit is 0 (input), simulates a pull-up
 		i2c_port.clk_in = (pa & I2C_CLK_MASK) >> 1;									//Sets clk_in = 1 if pin is an input, simulates a pull-up
+		i2c_step();     // the edge at the cycle of this write
 		joystick_set_latch(via[0].registers[1] & JOY_LATCH_MASK);
 		joystick_set_clock(via[0].registers[1] & JOY_CLK_MASK);
 	}

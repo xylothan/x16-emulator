@@ -5,6 +5,8 @@
 //   RTC  DS20005010J Table 5-1, Registers 5-1 to 5-19, Sections 5.3, 5.4, 6.1
 //   SMC  x16-smc r48.0.0 (0a2684d): x16-smc.ino I2C_Receive(), I2C_Send(),
 //        DoReset(), sendMousePacket(); smc_wire.cpp; version.h
+//   SCL hold: smc_wire.cpp ISR(USI_START_vect), ISR(USI_OVF_vect); the
+//        cycles are hwtest HW7C and HW7D on a Commander X16 (SMC 48.0.0)
 
 #include "../support/harness.h"
 #include "../support/i2c_fixture.h"
@@ -354,6 +356,148 @@ test_smc_empty_fast_read(void)
 	check_eq(v, 0x1c, "sendKeyCode: the key");
 }
 
+// ─── The SMC's SCL hold ─────────────────────────────────────────────────────
+
+// Cycles SCL stays held after the fall just made; then time moves on past it.
+static unsigned
+held(void)
+{
+	const uint32_t from = clockticks6502;
+	while (i2c_scl_held() && clockticks6502 - from < 1000) {
+		clockticks6502++;
+	}
+	const unsigned n = clockticks6502 - from;
+	clockticks6502 += 1000;
+	return n;
+}
+
+// A byte out, then the acknowledge: the hold after each of the nine falls.
+static bool
+send_held(uint8_t v, unsigned h[9])
+{
+	for (int i = 0; i < 8; i++) {
+		const int b = (v >> (7 - i)) & 1;
+		i2c_bus_lines(0, b);
+		i2c_bus_lines(1, b);
+		i2c_bus_lines(0, b);
+		h[i] = held();
+	}
+	i2c_bus_lines(0, 1);
+	i2c_bus_lines(1, 1);
+	const bool ack = i2c_port.data_out == 0;
+	i2c_bus_lines(0, 1);
+	h[8] = held();
+	return ack;
+}
+
+// A byte in, then the controller's acknowledge (ack) or NACK.
+static uint8_t
+recv_held(bool ack, unsigned h[9])
+{
+	uint8_t v = 0;
+	for (int i = 0; i < 8; i++) {
+		i2c_bus_lines(0, 1);
+		i2c_bus_lines(1, 1);
+		v = (uint8_t)(v << 1 | i2c_port.data_out);
+		i2c_bus_lines(0, 1);
+		h[i] = held();
+	}
+	i2c_bus_lines(0, ack ? 0 : 1);
+	i2c_bus_lines(1, ack ? 0 : 1);
+	i2c_bus_lines(0, ack ? 0 : 1);
+	h[8] = held();
+	return v;
+}
+
+// fresh() writes to the SMC: the next START runs receiveHandler().
+static void
+fresh_bus(void)
+{
+	fresh();
+	i2c_bus_start();
+	held();
+	i2c_bus_stop();
+}
+
+static unsigned
+first_seven(const unsigned h[9])
+{
+	unsigned n = 0;
+	for (int i = 0; i < 7; i++) {
+		n += h[i];
+	}
+	return n;
+}
+
+static void
+test_smc_holds_scl_for_another_address(void)
+{
+	fresh_bus();
+	unsigned h[9];
+	i2c_bus_start();
+	check_eq(held(), 0, "USI_START_vect: done before the first bit");
+	check(send_held(RTC << 1, h), "the RTC acknowledges");
+	check_eq(first_seven(h), 0, "USI counts the byte");
+	check_eq(h[7], 37, "USI_OVF_vect VERIFY_ADDRESS, not its own (HW7D)");
+	check_eq(h[8], 0, "then I2C_LISTEN: no count");
+	send_held(0x00, h);
+	check_eq(first_seven(h) + h[7] + h[8], 0, "nor for the rest of the transaction");
+	i2c_bus_stop();
+}
+
+static void
+test_smc_holds_scl_through_a_register_read(void)
+{
+	fresh_bus();
+	unsigned h[9];
+	i2c_bus_start();
+	check(send_held(SMC << 1, h), "the SMC acknowledges its write address");
+	check_eq(h[7], 41, "VERIFY_ADDRESS, a write (HW7D)");
+	check_eq(h[8], 31, "REQUEST_DATA (HW7D)");
+	send_held(0x30, h);
+	check_eq(first_seven(h), 0, "USI counts the byte");
+	check_eq(h[7], 37, "RECEIVE_DATA (HW7D)");
+	check_eq(h[8], 31, "REQUEST_DATA (HW7D)");
+	i2c_bus_stop();
+	i2c_bus_start();
+	check_eq(held(), 61, "USI_START_vect runs receiveHandler() for the byte (HW7D)");
+	check(send_held(SMC << 1 | 1, h), "the SMC acknowledges its read address");
+	check_eq(h[7], 75, "VERIFY_ADDRESS, requestHandler() with a byte (HW7D)");
+	check_eq(h[8], 43, "SEND_DATA (HW7D)");
+	check_eq(recv_held(false, h), 48, "I2C_CMD_GET_VER1");
+	check_eq(h[7], 31, "GET_RESPONSE (HW7D)");
+	check_eq(h[8], 34, "EVAL_RESPONSE, NACK (HW7D)");
+	i2c_bus_stop();
+	i2c_bus_start();
+	check_eq(held(), 0, "a read leaves receiveHandler() nothing");
+	i2c_bus_stop();
+}
+
+static void
+test_smc_holds_scl_for_an_empty_reply(void)
+{
+	fresh_bus();
+	unsigned h[9];
+	i2c_bus_start();
+	check(!send_held(SMC << 1 | 1, h), "GET_KEYCODE_FAST, no key: NACK");
+	check_eq(h[7], 84, "VERIFY_ADDRESS, requestHandler() with nothing (HW7D)");
+	check_eq(h[8], 0, "then I2C_LISTEN");
+	i2c_bus_stop();
+}
+
+static void
+test_smc_address_alone_leaves_nothing_to_receive(void)
+{
+	fresh_bus();
+	unsigned h[9];
+	i2c_bus_start();
+	send_held(SMC << 1, h);
+	i2c_bus_stop();
+	i2c_bus_start();
+	check_eq(held(), 0, "receiveHandler() only for bytes received");
+	i2c_bus_stop();
+}
+
 static void
 test_smc_reply_past_its_end(void)
 {
@@ -473,5 +617,9 @@ main(void)
 	test_smc_echo_and_status();
 	test_smc_activity_led();
 	test_smc_reset();
+	test_smc_holds_scl_for_another_address();
+	test_smc_holds_scl_through_a_register_read();
+	test_smc_holds_scl_for_an_empty_reply();
+	test_smc_address_alone_leaves_nothing_to_receive();
 	return x16_test_summary("i2c_targets");
 }

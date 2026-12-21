@@ -600,6 +600,15 @@ def check_ids():
             case("VERA chunk v7 1 byte short is refused (%s)" % err, r is None and err and "VERA" in err)
         else:
             case("VERA chunk is v7 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"I2C ")
+        if ver == 3:
+            # i2c.c i2c_state_load: version 2 has no SMC USI state, 8 bytes.
+            r, err = chunk_as(b"I2C ", 2, 8)
+            case("I2C chunk v2, without the SMC's SCL hold, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"I2C ", 3, 1)
+            case("I2C chunk v3 1 byte short is refused (%s)" % err, r is None and err and "I2C" in err)
+        else:
+            case("I2C chunk is v3 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"SD  ")
         if ver == 2:
             # sdcard.c sdcard_state_save: version 2 adds a byte of write state.

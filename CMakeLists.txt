@@ -1254,6 +1254,11 @@ x16_add_test(via_timers NEEDS_SDL
     SOURCES tests/test_via_timers.c tests/support/via_fixture.c tests/support/harness.c
             src/via.c)
 
+# VIA 1 port A as the I2C bus: the SMC's hold on SCL, and when a write lands.
+x16_add_test(via_ports NEEDS_SDL
+    SOURCES tests/test_via_ports.c tests/support/via_fixture.c tests/support/harness.c
+            src/via.c)
+
 # VIA bus vectors from m6522.vhd, checked against the W65C22S timing figures.
 x16_add_test(via_accuracy NEEDS_SDL
     SOURCES tests/accuracy/via_accuracy.c tests/support/via_fixture.c src/via.c)
