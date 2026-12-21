@@ -81,6 +81,8 @@ static uint8_t write_state = WRITE_NONE;
 static const uint8_t *response = NULL;
 static int response_length = 0;
 static int response_counter = 0;
+// Bytes of $FF still to go before a command's response (Ncr, 7.5.4).
+static uint8_t ncr = 0;
 
 static bool selected = false;
 
@@ -251,12 +253,52 @@ sdcard_select(bool select)
 #endif
 }
 
+// CRC7 with polynomial x^7 + x^3 + 1 (4.5), as a register's last byte or a
+// command's sixth carries it in bits 7-1.
+static uint8_t
+crc7(const uint8_t *p, int n)
+{
+	uint8_t crc = 0;
+	for (int i = 0; i < n; i++) {
+		for (int b = 7; b >= 0; b--) {
+			const uint8_t bit = ((p[i] >> b) & 1) ^ (crc >> 6);
+			crc = (uint8_t)((crc << 1) & 0x7F);
+			if (bit) crc ^= 0x09;
+		}
+	}
+	return crc;
+}
+
+// CRC16 with polynomial x^16 + x^12 + x^5 + 1 and a zero seed (7.2.3), sent
+// high byte first after a data block.
+static uint16_t
+crc16(const uint8_t *p, int n)
+{
+	uint16_t crc = 0;
+	for (int i = 0; i < n; i++) {
+		crc ^= (uint16_t)(p[i] << 8);
+		for (int b = 0; b < 8; b++) {
+			crc = (crc & 0x8000) ? (uint16_t)(crc << 1 ^ 0x1021) : (uint16_t)(crc << 1);
+		}
+	}
+	return crc;
+}
+
+// A 16-byte register sent as a data block (7.2.6): its CRC7 in its last byte,
+// then the block's CRC16.
+static void
+seal_register(uint8_t *reg)
+{
+	reg[15] = (uint8_t)(crc7(reg, 15) << 1 | 1);
+	const uint16_t c = crc16(reg, 16);
+	reg[16] = (uint8_t)(c >> 8);
+	reg[17] = (uint8_t)c;
+}
+
 static void
 set_response_csd(void)
 {
 	static uint8_t rr[] = {
-		0xff, // dummy
-		0xff, // dummy
 		0x00, // R1 response
 		0xff, // dummy
 		0xfe, // begin block
@@ -275,15 +317,35 @@ set_response_csd(void)
 		0x0a, // WP_GRP_ENABLE [7], RESERVED [6:5], R2W_FACTOR [4:2], WRITE_BL_LEN (3:2) [1:0]
 		0x40, // WRITE_BL_LEN (1:0) [7:6], WRITE_BL_PARTIAL [5], RESERVED [4:0]
 		0x00, // FILE_FORMAT_GRP [7] = 0, COPY [6], PERM_WRITE_PROTECT [5], TMP_WRITE_PROTECT [4], RESERVED [3:0]
-		0x01 // CRC[7:1], ALWAYS_1 [0]
+		0x01, // CRC[7:1], ALWAYS_1 [0]
+		0x00, 0x00 // CRC16
 		};
 	uint64_t c_size = (x16size(sdcard_file) >> 19)-1;
-	rr[12] |= (c_size >> 16) & 0x3f;
-	rr[13] = (c_size >> 8) & 0xff;
-	rr[14] = c_size & 0xff;
+	rr[10] = (rr[10] & 0xC0) | ((c_size >> 16) & 0x3f);
+	rr[11] = (c_size >> 8) & 0xff;
+	rr[12] = c_size & 0xff;
+	seal_register(&rr[3]);
 
 	response = rr;
-	response_length = 21;
+	response_length = sizeof rr;
+}
+
+// CID (5.2): MID, OID, PNM, PRV, PSN, MDT 2026-01.
+static void
+set_response_cid(void)
+{
+	static uint8_t rr[] = {
+		0x00, // R1 response
+		0xff, // dummy
+		0xfe, // begin block
+		0x00, 'X', 'E', 'X', '1', '6', 'E', 'M', 0x10,
+		0x00, 0x00, 0x00, 0x01, 0x01, 0xA1, 0x01,
+		0x00, 0x00 // CRC16
+		};
+	seal_register(&rr[3]);
+
+	response = rr;
+	response_length = sizeof rr;
 }
 
 static void
@@ -346,15 +408,7 @@ set_response_r7(void)
 static uint8_t
 command_crc7(const uint8_t *cmd)
 {
-	uint8_t crc = 0;
-	for (int i = 0; i < 5; i++) {
-		for (int b = 7; b >= 0; b--) {
-			const uint8_t bit = ((cmd[i] >> b) & 1) ^ (crc >> 6);
-			crc = (uint8_t)((crc << 1) & 0x7F);
-			if (bit) crc ^= 0x09;
-		}
-	}
-	return crc;
+	return crc7(cmd, 5);
 }
 
 // ── Trace helpers ─────────────────────────────────────────────────────────────
@@ -467,6 +521,9 @@ static int loadBlock(uint8_t *dest)
 		sdcard_fat_note_access(lba, false, 512);
 		history_note(lba, false);
 		trace_block(lba, false);
+		const uint16_t c = crc16(&dest[1], 512);
+		dest[513] = (uint8_t)(c >> 8);
+		dest[514] = (uint8_t)c;
 		response_length = 1 + 512 + 2;
 	}
 	return response_length;
@@ -517,6 +574,7 @@ set_data_response(uint8_t token)
 	response = &data_response;
 	response_length = 1;
 	response_counter = 0;
+	ncr = 0;
 }
 
 uint8_t
@@ -531,7 +589,9 @@ sdcard_handle(uint8_t inbyte)
 
 	if (rxbuf_idx == 0 && inbyte == 0xFF) {
 		// send response data
-		if (response) {
+		if (response && ncr > 0) {
+			ncr--;
+		} else if (response) {
 			outbyte = response[response_counter++];
 			if (response_counter == response_length) {
 				if (ongoing_multiblock_read) {
@@ -614,6 +674,12 @@ sdcard_handle(uint8_t inbyte)
 					break;
 				}
 
+				case CMD10: {
+					// SEND_CID: Sends the card identification
+					set_response_cid();
+					break;
+				}
+
 				case ACMD41: {
 					// SD_SEND_OP_COND: Sends host capacity support information and activated the card's initialization process
 					is_idle = false;
@@ -686,6 +752,9 @@ sdcard_handle(uint8_t inbyte)
 				}
 			}
 			response_counter = 0;
+			// hwtest HW7E: the card sent one $FF before R1, two before the
+			// R1 of a command that sends a data block.
+			ncr = (last_cmd == CMD9 || last_cmd == CMD10 || last_cmd == CMD17 || last_cmd == CMD18) ? 2 : 1;
 			trace_command();
 
 #if defined(VERBOSE) && VERBOSE >= 2
@@ -752,7 +821,7 @@ static uint8_t loaded_response[2 + 512 + 2];
 void
 sdcard_state_save(ss_writer *w)
 {
-	ss_begin(w, "SD  ", 2);
+	ss_begin(w, "SD  ", 3);
 	ss_put(w, rxbuf, sizeof rxbuf);
 	ss_put_u32(w, (uint32_t)rxbuf_idx);
 	ss_put_u32(w, lba);
@@ -776,6 +845,7 @@ sdcard_state_save(ss_writer *w)
 	ss_put_u32(w, (uint32_t)response_counter);
 	ss_put(w, resp, sizeof resp);
 	ss_put_u8(w, write_state);
+	ss_put_u8(w, ncr);
 	ss_end(w);
 }
 
@@ -804,5 +874,6 @@ sdcard_state_load(ss_reader *r)
 	} else {
 		write_state = last_cmd == CMD24 ? WRITE_SINGLE : WRITE_NONE;
 	}
+	ncr = version >= 3 ? ss_get_u8(r) : 0;
 	ss_close(r);
 }

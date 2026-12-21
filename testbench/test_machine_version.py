@@ -610,14 +610,26 @@ def check_ids():
         else:
             case("I2C chunk is v3 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"SD  ")
-        if ver == 2:
-            # sdcard.c sdcard_state_save: version 2 adds a byte of write state.
-            r, err = chunk_as(b"SD  ", 1, 0, lambda b: b[:-1])
-            case("SD chunk v1, without the write state, loads (%s)" % (err or "ok"), r is not None)
+        if ver == 3:
+            # sdcard.c sdcard_state_save: version 2 adds a byte of write state,
+            # version 3 a byte of Ncr.
             r, err = chunk_as(b"SD  ", 2, 1)
-            case("SD chunk v2 1 byte short is refused (%s)" % err, r is None and err and "SD" in err)
+            case("SD chunk v2, without Ncr, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"SD  ", 1, 2)
+            case("SD chunk v1, without the write state, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"SD  ", 3, 1)
+            case("SD chunk v3 1 byte short is refused (%s)" % err, r is None and err and "SD" in err)
         else:
-            case("SD chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
+            case("SD chunk is v3 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"JOY ")
+        if ver == 2:
+            # joystick.c joystick_state_save: version 2 adds the clock level.
+            r, err = chunk_as(b"JOY ", 1, 1)
+            case("JOY chunk v1, without the clock level, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"JOY ", 2, 1)
+            case("JOY chunk v2 1 byte short is refused (%s)" % err, r is None and err and "JOY" in err)
+        else:
+            case("JOY chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
         d.req("disconnect", {"terminateDebuggee": True})
     finally:
         try:

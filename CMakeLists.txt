@@ -930,6 +930,10 @@ x16_add_test(export_paths
 x16_add_test(hostkey
     SOURCES tests/test_hostkey.c tests/support/harness.c src/hostkey.c)
 
+# The key codes a key's press and release queue for the SMC.
+x16_add_test(keyboard_codes NEEDS_SDL
+    SOURCES tests/test_keyboard_codes.c tests/support/harness.c src/keyboard.c)
+
 # The sound chips' register decoding is pure.
 x16_add_test(audio_decode
     SOURCES tests/test_audio_decode.c tests/support/harness.c src/audio_decode.c)
