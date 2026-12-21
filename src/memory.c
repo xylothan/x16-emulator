@@ -423,7 +423,8 @@ io_read(uint16_t address, bool debugOn)
 			}
 			return YM_read_status();
 		}
-		return 0x9f; // YM2151 address port: not driven on a read
+		// The even addresses read $FF, not the bus (hwtest HW6 record $61).
+		return 0xff;
 	} else if (address >= 0x9fb0 && address < 0x9fc0) {
 		// emulator state
 		return emu_read(address & 0xf, debugOn);

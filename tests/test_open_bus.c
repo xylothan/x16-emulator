@@ -2,7 +2,8 @@
 //
 // Hardware (hwtest HW0B/HW1, VERA 49.2.0, W65C02S): $9F60-$9FFF with the
 // slots empty read $9F after LDA abs (the operand's high byte), $9E after a
-// page-crossing LDA $9EFF,X or LDA (zp),Y through $9EFF.
+// page-crossing LDA $9EFF,X or LDA (zp),Y through $9EFF. The YM's even
+// addresses read $FF with $9E on the bus (hwtest HW6 record $61).
 
 #include "support/fake_devices.h"
 #include "support/harness.h"
@@ -51,6 +52,16 @@ test_debug_read_leaves_bus(void)
 	check_eq(debug_read6502(0x9FC0, 0, USE_CURRENT_X16_BANK), 0x77, "and sees the same open-bus value");
 }
 
+static void
+test_ym_even_address_reads_ff(void)
+{
+	fake_devices_reset();
+	write6502(0x0400, 0, 0x9E);
+	(void)read6502(0x0400, 0);
+	check_eq(read6502(0x9F40, 0), 0xFF, "the YM address port reads $FF");
+	check_eq(read6502(0x9F42, 0), 0xFF, "as does its alias");
+}
+
 int
 main(void)
 {
@@ -58,5 +69,6 @@ main(void)
 	test_last_write_value();
 	test_dummy_read_drives_bus();
 	test_debug_read_leaves_bus();
+	test_ym_even_address_reads_ff();
 	return x16_test_summary("open_bus");
 }

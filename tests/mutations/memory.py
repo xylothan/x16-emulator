@@ -197,4 +197,13 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["cpu_dummy_cycles"],
     },
+    {
+        "name": "The YM's even addresses read the bus",
+        "file": "src/memory.c",
+        # hwtest HW6 record $61.
+        "find": "\t\treturn 0xff;\n\t} else if (address >= 0x9fb0",
+        "into": "\t\treturn bus_value;\n\t} else if (address >= 0x9fb0",
+        "count": 1,
+        "caught_by": ["open_bus"],
+    },
 ]
