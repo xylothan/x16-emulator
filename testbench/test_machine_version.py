@@ -546,13 +546,17 @@ def check_ids():
         else:
             case("YM chunk is v11 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"VIA ")
-        if ver == 5:
+        if ver == 6:
             # via.c via_unit_io: each unit's 33 bytes, from version 3 its 12
             # bytes of pins, from version 4 its 6 bytes of shift register,
-            # from version 5 its 3 bytes of PB6 in place of a 4-byte count.
+            # from version 5 its 3 bytes of PB6 in place of a 4-byte count,
+            # from version 6 its byte of the IRQ flag the next poll may need.
+            def via_v5(b):
+                return b[:50] + b[51:101]
             def via_unit_v4(u):
                 return u[:8] + bytes(4) + u[8:47]
             def via_v4(b):
+                b = via_v5(b)
                 return via_unit_v4(b[:50]) + via_unit_v4(b[50:100])
             def via_v3(b):
                 v4 = via_v4(b)
@@ -560,16 +564,32 @@ def check_ids():
             def via_v2(b):
                 v4 = via_v4(b)
                 return v4[:33] + v4[51:84]
+            r, err = chunk_as(b"VIA ", 5, 0, via_v5)
+            case("VIA chunk v5, without the poll's flag, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"VIA ", 4, 0, via_v4)
             case("VIA chunk v4, without PB6, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"VIA ", 3, 0, via_v3)
             case("VIA chunk v3, without the shift register, loads (%s)" % (err or "ok"), r is not None)
             r, err = chunk_as(b"VIA ", 2, 0, via_v2)
             case("VIA chunk v2, without the pins, loads (%s)" % (err or "ok"), r is not None)
-            r, err = chunk_as(b"VIA ", 5, 3)
-            case("VIA chunk v5 3 bytes short is refused (%s)" % err, r is None and err and "VIA" in err)
+            r, err = chunk_as(b"VIA ", 6, 3)
+            case("VIA chunk v6 3 bytes short is refused (%s)" % err, r is None and err and "VIA" in err)
         else:
-            case("VIA chunk is v5 for the older-chunk cases (it is v%d)" % ver, False)
+            case("VIA chunk is v6 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"MEM ")
+        if ver == 2:
+            # memory.c memory_state_load: version 1 has no data-bus byte.
+            r, err = chunk_as(b"MEM ", 1, 1)
+            case("MEM chunk v1, 1 byte shorter, loads (%s)" % (err or "ok"), r is not None)
+        else:
+            case("MEM chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"SPI ")
+        if ver == 2:
+            # vera_spi.c vera_spi_state_load: version 1 has no slow-clock flag.
+            r, err = chunk_as(b"SPI ", 1, 1)
+            case("SPI chunk v1, 1 byte shorter, loads (%s)" % (err or "ok"), r is not None)
+        else:
+            case("SPI chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"SD  ")
         if ver == 2:
             # sdcard.c sdcard_state_save: version 2 adds a byte of write state.
