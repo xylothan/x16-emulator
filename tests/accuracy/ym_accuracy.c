@@ -225,6 +225,50 @@ run_file(const char *dir, const char *name)
 	return bad;
 }
 
+// Interface cycles from a LOAD of timer A at NA = 1023 to its flag, with the
+// write landing on cycle `phase` of a sample.
+static unsigned
+timer_a_load_to_flag(unsigned phase)
+{
+	YM_reset();
+	samples = 0;
+	run_to(0);
+	const uint8_t w[][2] = { { 0, 0x10 }, { 1, 0xff }, { 0, 0x11 }, { 1, 0x03 }, { 0, 0x14 } };
+	uint64_t t = 0;
+	for (unsigned i = 0; i < sizeof w / sizeof w[0]; i++) {
+		t += 64;
+		run_to(t);
+		YM_write(w[i][0], w[i][1]);
+	}
+	t = (t / 32 + 4) * 32 + phase;
+	run_to(t);
+	YM_write(1, 0x15); // reset flag A, IRQ enable A, load A
+	const uint64_t start = t;
+	while (!(YM_read_status() & 1) && t < start + 1000) {
+		run_to(++t);
+	}
+	return (unsigned)(t - start);
+}
+
+// hwtest HW6 record $62: at NA = 1023, timer A's flag follows LOAD by 143 to
+// 211 CPU cycles (8 MHz, the 17-cycle poll and the write's busy included),
+// under 1.5 samples of 143 CPU cycles; Nuked-OPM's cycle-1 latch adds one.
+static int
+timer_a_start_check(void)
+{
+	unsigned lo = ~0u, hi = 0;
+	for (unsigned phase = 0; phase < 32; phase++) {
+		const unsigned d = timer_a_load_to_flag(phase);
+		lo = d < lo ? d : lo;
+		hi = d > hi ? d : hi;
+	}
+	if (hi > 48) {
+		printf("timer A start: LOAD to flag %u..%u interface cycles, expected at most 48\n", lo, hi);
+		return 1;
+	}
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -238,7 +282,7 @@ main(int argc, char **argv)
 	}
 	YM_Create(3579545);
 	YM_init(3579545 / 64, 60);
-	int files = 0, failed = 0;
+	int files = 0, failed = timer_a_start_check();
 	while (fscanf(m, "%255s", name) == 1) {
 		files++;
 		dense = true;
@@ -248,6 +292,28 @@ main(int argc, char **argv)
 		failed += bad;
 	}
 	fclose(m);
-	printf("ym accuracy: %d files, %d failed\n", files, failed);
-	return failed != 0;
+
+	// HARDWARE_DIFFERS: where an X16 contradicts the oracle (README). A match
+	// means the entry is stale.
+	int differs = 0, stale = 0;
+	snprintf(path, sizeof path, "%s/HARDWARE_DIFFERS", dir);
+	m = fopen(path, "r");
+	if (m) {
+		while (fscanf(m, "%255s", name) == 1) {
+			differs++;
+			dense = true;
+			int bad = run_file(dir, name);
+			dense = false;
+			bad |= run_file(dir, name);
+			if (bad) {
+				printf("DIVERGE %s\n", name);
+			} else {
+				printf("FAIL %s: listed in HARDWARE_DIFFERS but matches\n", name);
+				stale++;
+			}
+		}
+		fclose(m);
+	}
+	printf("ym accuracy: %d files, %d failed, %d differ on hardware\n", files, failed, differs);
+	return failed != 0 || stale != 0;
 }

@@ -91,14 +91,6 @@ MUTATIONS = [
         "caught_by": ["ym_accuracy"],
     },
     {
-        "name": "YM2151 LOAD is taken on any cycle",
-        "file": "src/ymglue.cpp",
-        "find": "if (cycle == 1) a_load = a_load_reg;",
-        "into": "a_load = a_load_reg;",
-        "count": 1,
-        "caught_by": ["ym_accuracy"],
-    },
-    {
         "name": "YM2151 timer flag set without IRQEN",
         "file": "src/ymglue.cpp",
         "find": "a_flag = !a_reset && (a_flag || (a_irqen && a_of));",
@@ -984,6 +976,15 @@ MUTATIONS = [
         "file": "src/extern/ymfm/src/ymfm_opm.cpp",
         "find": "cache.block_freq = ch_block_freq_at(choffs, opoffs);",
         "into": "cache.block_freq = ch_block_freq(choffs);",
+        "count": 1,
+        "caught_by": ["ym_accuracy"],
+    },
+    {
+        "name": "Timer A latches LOAD at cycle 1",
+        "file": "src/ymglue.cpp",
+        # hwtest HW6 records $62, $64 and $65.
+        "find": "\t\ta_load = a_load_reg;\n\t\ta_inc",
+        "into": "\t\tif (cycle == 1) a_load = a_load_reg;\n\t\ta_inc",
         "count": 1,
         "caught_by": ["ym_accuracy"],
     },

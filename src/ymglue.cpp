@@ -200,7 +200,10 @@ struct opm_bus {
 		wd_en = wd;
 		wa = wd = false;
 
-		if (cycle == 1) a_load = a_load_reg;
+		// Timer A takes LOAD as written, as timer B does, where Nuked-OPM
+		// latches it at cycle 1: the first count comes one sample sooner
+		// (hwtest HW6 records $62, $64 and $65, every NA).
+		a_load = a_load_reg;
 		a_inc = test_timers || (a_load && cycle == 0);
 		a_do_load = a_of || (a_load && a_temp);
 		a_do_reset = a_temp;
