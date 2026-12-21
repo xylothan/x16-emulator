@@ -341,6 +341,7 @@ int frame_count = 0;
 // a frame.
 static unsigned step_consumed;
 static bool step_consumed_frame;
+static bool irq_pen;    // the IRQ output two cycles before the last step's end
 
 // CPU cycles elapsed, accumulated from the counts video_step() is handed. Kept
 // here rather than read from clockticks6502 so that video.c does not pull the
@@ -415,6 +416,7 @@ video_reset()
 	memset(line_state_valid, 0, sizeof(line_state_valid));
 	step_consumed = 0;
 	step_consumed_frame = false;
+	irq_pen = false;
 
 	// init I/O registers
 	memset(io_addr, 0, sizeof(io_addr));
@@ -3215,6 +3217,28 @@ video_catch_up(unsigned offset)
 	}
 }
 
+// VERA's IRQ line as the CPU's interrupt poll saw it during the step just
+// run, before video_step_rest(). The 65C02 decides in an instruction's
+// penultimate cycle on the line sampled as the cycle before it ends, so the
+// line counts if it was low by the end of the cycle two before the step's
+// last (hwtest HW5 records $80 and $81: the line interrupt is taken two
+// cycles after the emulator otherwise took it). A one-cycle step (WAI) uses
+// the line kept from the step before.
+bool
+video_irq_line(unsigned clocks)
+{
+	bool line;
+	if (clocks >= 2) {
+		video_catch_up(clocks - 2);
+		line = video_get_irq_out();
+		video_catch_up(clocks - 1);
+	} else {
+		line = irq_pen;
+	}
+	irq_pen = video_get_irq_out();
+	return line;
+}
+
 bool
 video_step_rest(float mhz, unsigned clocks)
 {
@@ -3519,7 +3543,7 @@ props_io(ss_writer *w, ss_reader *r, void *structs, size_t struct_size, int n, s
 	}
 }
 
-#define VERA_CHUNK_VERSION 6
+#define VERA_CHUNK_VERSION 7
 
 // Bytes only version 4 has (previous composer and layer registers, old line
 // enables, the held line) and bytes only version 5 has (fetch state). A chunk
@@ -3530,6 +3554,7 @@ enum {
 	VERA_V6_ONLY = 2 * 2 + 6 + 1,
 	VERA_V5_PAD  = VERA_V4_ONLY - VERA_V5_ONLY,
 	VERA_V6_PAD  = VERA_V5_PAD - VERA_V6_ONLY,
+	VERA_V7_PAD  = VERA_V6_PAD - 1,
 };
 _Static_assert(VERA_V6_PAD > 0, "the version 6 VERA chunk outgrew version 4's");
 _Static_assert(sizeof(sprite_edge_mask) == 2 * 2, "VERA_V6_ONLY no longer counts the version 6 fields");
@@ -3683,8 +3708,15 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 			}
 			if (w) ss_put_u16(w, sprite_carry.x); else sprite_carry.x = ss_get_u16(r);
 			SS_BLOCK(comp_vstarted);
-			uint8_t pad[VERA_V6_PAD] = { 0 };
-			SS_BLOCK(pad);
+			if (w || version >= 7) {
+				SS_BLOCK(irq_pen);
+				uint8_t pad[VERA_V7_PAD] = { 0 };
+				SS_BLOCK(pad);
+			} else {
+				irq_pen = (isr & ien) != 0;
+				uint8_t pad[VERA_V6_PAD] = { 0 };
+				SS_BLOCK(pad);
+			}
 		} else {
 			memset(sprite_edge_mask, 0, sizeof(sprite_edge_mask));
 			memset(&sprite_carry, 0, sizeof(sprite_carry));
@@ -3698,6 +3730,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 			port_bus_clear();
 		}
 	} else {
+		irq_pen = (isr & ien) != 0;
 		memcpy(fetch_reg_layer, reg_layer, sizeof(fetch_reg_layer));
 		memcpy(fetch_layer_properties, layer_properties, sizeof(fetch_layer_properties));
 		fetch_reg_comp[0] = reg_composer[0];

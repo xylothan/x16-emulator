@@ -645,8 +645,8 @@ MUTATIONS = [
     {
         "name": "VERA keeps caught-up cycles across a reset",
         "file": "src/video.c",
-        "find": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tstep_consumed = 0;\n\tstep_consumed_frame = false;\n\n\t// init I/O registers",
-        "into": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\n\t// init I/O registers",
+        "find": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tstep_consumed = 0;\n\tstep_consumed_frame = false;\n\tirq_pen = false;",
+        "into": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tirq_pen = false;",
         "count": 1,
         "caught_by": ["vera_catch_up"],
     },
@@ -766,5 +766,14 @@ MUTATIONS = [
         "into": "note_port_bus(0, 2);\n\t\t\t\tuint8_t mask",
         "count": 1,
         "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA's IRQ line is sampled at the step's end",
+        "file": "src/video.c",
+        # hwtest HW5 records $80 and $81.
+        "find": "\t\tvideo_catch_up(clocks - 2);\n\t\tline = video_get_irq_out();",
+        "into": "\t\tvideo_catch_up(clocks);\n\t\tline = video_get_irq_out();",
+        "count": 1,
+        "caught_by": ["vera_irq"],
     },
 ]

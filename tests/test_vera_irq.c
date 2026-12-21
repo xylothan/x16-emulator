@@ -428,6 +428,65 @@ test_the_nibble_cannot_raise_the_interrupt_line(void)
 	check(!video_get_irq_out(), "which no enable can turn into an interrupt");
 }
 
+// A line interrupt on line 4, from reset.
+static void
+arm_line_irq(void)
+{
+	video_reset();
+	video_write(VERA_IRQLINE, 4);
+	video_write(VERA_IEN, IRQ_LINE);
+}
+
+static void
+run_cycles(unsigned n)
+{
+	for (unsigned i = 0; i < n; i++) {
+		video_step(8.0f, 1.0f, false);
+	}
+}
+
+static unsigned
+cpu_cycles_to_line_irq(void)
+{
+	arm_line_irq();
+	unsigned k = 0;
+	while (!video_get_irq_out() && k < 10000) {
+		video_step(8.0f, 1.0f, false);
+		k++;
+	}
+	return k;
+}
+
+// The 65C02 decides in an instruction's penultimate cycle (hwtest HW5 records
+// $80 and $81).
+static void
+test_the_cpu_sees_the_line_two_cycles_after_it_asserts(void)
+{
+	const unsigned k = cpu_cycles_to_line_irq();
+	check(k > 0 && k < 10000, "the line interrupt asserts");
+
+	// A step starting 3 cycles before it asserts.
+	arm_line_irq();
+	run_cycles(k - 3);
+	check(!video_irq_line(4), "a step ending a cycle after it asserts does not see it");
+	video_step_rest(8.0f, 4);
+
+	arm_line_irq();
+	run_cycles(k - 3);
+	check(video_irq_line(5), "a step ending two cycles after does");
+	video_step_rest(8.0f, 5);
+
+	arm_line_irq();
+	unsigned first = 0;
+	for (unsigned i = 0; i < k + 4; i++) {
+		if (video_irq_line(1) && !first) {
+			first = i;
+		}
+		video_step_rest(8.0f, 1);
+	}
+	check_eq(first, k + 1, "one-cycle steps see it two cycles after it asserts");
+}
+
 int
 main(void)
 {
@@ -445,5 +504,6 @@ main(void)
 	test_clearing_the_status_leaves_the_nibble();
 	test_masks_collide_only_where_they_overlap();
 	test_the_nibble_cannot_raise_the_interrupt_line();
+	test_the_cpu_sees_the_line_two_cycles_after_it_asserts();
 	return x16_test_summary("vera_irq");
 }

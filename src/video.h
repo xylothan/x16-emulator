@@ -30,6 +30,7 @@ void video_catch_up(unsigned offset);
 // After the instruction: step the CLOCKS cycles it took, less any already
 // caught up. True if a frame ended during the instruction.
 bool video_step_rest(float mhz, unsigned clocks);
+bool video_irq_line(unsigned clocks);
 bool video_update(void);
 void video_present_no_input(void);
 void video_repaint_only(void);
