@@ -590,6 +590,16 @@ def check_ids():
             case("SPI chunk v1, 1 byte shorter, loads (%s)" % (err or "ok"), r is not None)
         else:
             case("SPI chunk is v2 for the older-chunk cases (it is v%d)" % ver, False)
+        _, ver, _ = chunk(b"VERA")
+        if ver == 7:
+            # video.c video_state_io: version 7 takes the poll's IRQ byte from
+            # the pad, so version 6 has the same length.
+            r, err = chunk_as(b"VERA", 6, 0)
+            case("VERA chunk v6, without the poll's IRQ line, loads (%s)" % (err or "ok"), r is not None)
+            r, err = chunk_as(b"VERA", 7, 1)
+            case("VERA chunk v7 1 byte short is refused (%s)" % err, r is None and err and "VERA" in err)
+        else:
+            case("VERA chunk is v7 for the older-chunk cases (it is v%d)" % ver, False)
         _, ver, _ = chunk(b"SD  ")
         if ver == 2:
             # sdcard.c sdcard_state_save: version 2 adds a byte of write state.
