@@ -36,6 +36,7 @@ typedef struct {
 	bool t2_zero;            // a PB6 fall took T2 to 0: the flag sets as the next cycle ends
 	bool pb7_output;
 	unsigned consumed;       // cycles stepped since the main loop last stepped
+	bool irq_pen;            // the IRQ flag at the end of the last step's penultimate cycle
 	// Pins, after the W65C22 datasheet (WDC): Table 2-5, Figures 4-3 to 4-7.
 	// Every W65C22S pin has a bus holder (5.3), so a port pin nothing drives
 	// keeps its last level.
@@ -670,6 +671,30 @@ via1_irq()
 	return (via[0].registers[13] & via[0].registers[14]) != 0;
 }
 
+// IRQB as the CPU's interrupt poll sees it for a step of `clocks` cycles, the
+// step not yet run through via1_step(). IRQB falls half a cycle after the flag
+// sets (W65C22S datasheet, Figure 2-3) and the CPU samples it as each cycle
+// ends; the 65C02 decides in an instruction's penultimate cycle. So the flag
+// counts if it was set by the end of the cycle two before the step's last
+// (hwtest HW1 records $44 and $45: T1's interrupt is taken two cycles after
+// the emulator otherwise took it). A one-cycle step (WAI) uses the flag kept
+// from the step before.
+bool
+via1_irq_line(unsigned clocks)
+{
+	via_t *v = &via[0];
+	bool line;
+	if (clocks >= 2) {
+		via_catch_up(v, clocks - 2);
+		line = via1_irq();
+		via_catch_up(v, clocks - 1);
+	} else {
+		line = v->irq_pen;
+	}
+	v->irq_pen = via1_irq();
+	return line;
+}
+
 //
 // VIA#2
 //
@@ -836,15 +861,21 @@ via_unit_io(via_t *v, ss_writer *w, ss_reader *r, int version)
 		v->pb6 = true;
 		v->pb6_fell = v->t2_zero = false;
 	}
+	// Version 6 adds the flag the next step's interrupt poll may need.
+	if (w || version >= 6) {
+		if (w) ss_put_bool(w, v->irq_pen); else v->irq_pen = ss_get_bool(r);
+	} else {
+		v->irq_pen = (v->registers[13] & v->registers[14]) != 0;
+	}
 	if (r) v->consumed = 0;
 }
 
 void
 via_state_save(ss_writer *w)
 {
-	ss_begin(w, "VIA ", 5);
-	via_unit_io(&via[0], w, NULL, 5);
-	via_unit_io(&via[1], w, NULL, 5);
+	ss_begin(w, "VIA ", 6);
+	via_unit_io(&via[0], w, NULL, 6);
+	via_unit_io(&via[1], w, NULL, 6);
 	ss_end(w);
 }
 

@@ -248,9 +248,58 @@ test_the_two_vias_keep_their_own_flags(void)
 	check_eq(via1_read(VIA_IER, true), 0x80, "nor any enable");
 }
 
+// ORACLE: W65C22S datasheet Figure 2-3 (IRQB falls N+1.5 cycles after the
+// write); hwtest HW1 records $44 and $45 (T1's interrupt taken two cycles
+// after the flag would allow at an instruction's end).
+static void
+arm_via1_t1(void)
+{
+	via1_init();
+	via1_write(VIA_IER, IER_SET | IFR_T1);
+	via1_write(VIA_T1C_L, 10);
+	via1_write(VIA_T1C_H, 0);
+}
+
+static unsigned
+via1_t1_cycles_to_flag(void)
+{
+	arm_via1_t1();
+	unsigned k = 0;
+	while (!via1_irq() && k < 100) {
+		via1_step(1);
+		k++;
+	}
+	return k;
+}
+
+static void
+test_via1_irq_line_lags_the_flag(void)
+{
+	const unsigned k = via1_t1_cycles_to_flag();
+
+	arm_via1_t1();
+	check(!via1_irq_line(k + 1), "a step ending a cycle after the flag sets does not see it");
+	via1_step(k + 1);
+
+	arm_via1_t1();
+	check(via1_irq_line(k + 2), "a step ending two cycles after does");
+	via1_step(k + 2);
+
+	arm_via1_t1();
+	unsigned first = 0;
+	for (unsigned i = 0; i < k + 4; i++) {
+		if (via1_irq_line(1) && !first) {
+			first = i;
+		}
+		via1_step(1);
+	}
+	check_eq(first, k + 1, "one-cycle steps see it two cycles after it sets");
+}
+
 int
 main(void)
 {
+	test_via1_irq_line_lags_the_flag();
 	test_ier_sets_and_clears_selected_bits();
 	test_ifr_flags_clear_on_writing_one();
 	test_ifr_bit_7_is_the_irq_output();

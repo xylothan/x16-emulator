@@ -677,4 +677,22 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["sdcard_spi"],
     },
+    {
+        "name": "VIA1's IRQ line is sampled at the step's end",
+        "file": "src/via.c",
+        # hwtest HW1 records $44 and $45: T1's interrupt is taken two cycles later.
+        "find": "\t\tvia_catch_up(v, clocks - 2);\n\t\tline = via1_irq();",
+        "into": "\t\tvia_catch_up(v, clocks);\n\t\tline = via1_irq();",
+        "count": 1,
+        "caught_by": ["via_irq"],
+    },
+    {
+        "name": "SPI ignores a write with nothing selected",
+        "file": "src/vera_spi.c",
+        # VERA top.v:459-460; hwtest HW0B record $34.
+        "find": "\t\t\tif (!busy) {\n\t\t\t\tsending_byte = value;",
+        "into": "\t\t\tif (ss && !busy) {\n\t\t\t\tsending_byte = value;",
+        "count": 1,
+        "caught_by": ["vera_spi"],
+    },
 ]

@@ -1312,6 +1312,12 @@ x16_add_test(memory_banking NEEDS_SDL NEEDS_CPU_TABLES
             src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
             src/io_trace.c src/perf_budget.c)
 
+x16_add_test(cpu_irq_poll NEEDS_SDL NEEDS_CPU_TABLES
+    SOURCES tests/accuracy/cpu_irq_poll.c tests/support/fake_devices.c
+            tests/support/harness.c
+            src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
+            src/io_trace.c src/perf_budget.c)
+
 x16_add_test(cpu_dummy_cycles NEEDS_SDL NEEDS_CPU_TABLES
     SOURCES tests/accuracy/cpu_dummy_cycles.c tests/support/fake_devices.c
             tests/support/harness.c

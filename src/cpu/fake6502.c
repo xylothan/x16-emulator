@@ -294,10 +294,34 @@ void nmi6502() {
     waiting = 0;
 }
 
+// The interrupt poll happens in an instruction's penultimate cycle. CLI, SEI
+// and PLP change I in their last cycle, so their poll sees I as it was before
+// them; RTI pulls P earlier. (hwtest HW1 record $43: a pending IRQ is taken one
+// instruction after CLI and PLP, and at once after RTI.)
+static uint8_t poll_status = FLAG_INTERRUPT;
+
+static void set_poll_status(uint8_t before) {
+    poll_status = (opcode == 0x58 || opcode == 0x78 || opcode == 0x28) ? before : regs.status;
+}
+
+// The last step was a cycle spent waiting in WAI. Leaving WAI that way costs a
+// cycle more than WAI finding the interrupt already there (hwtest HW1 record
+// $45: wake 3 cycles after the emulator otherwise woke, 2 of them IRQB's
+// delay; with the interrupt pending, WAI takes its own 3 cycles).
+static bool step_waited;
+
+void cpu_irq_poll_sync(void) {
+    poll_status = regs.status;
+    step_waited = false;
+}
+
 void irq6502() {
     cpu_bus_index = 0;
-    const bool held = (regs.status & FLAG_INTERRUPT) != 0;
+    const bool held = (poll_status & FLAG_INTERRUPT) != 0;
     if (cpu_irq_line_hook) cpu_irq_line_hook(held);
+    if (waiting && step_waited) {
+        clockticks6502++;
+    }
     if (!held) {
         interrupt6502(INT_IRQ);
     }
@@ -308,9 +332,11 @@ uint8_t callexternal = 0;
 void (*loopexternal)();
 
 void exec6502(uint32_t tickcount) {
+	step_waited = waiting;
 	if (waiting) {
 		clockticks6502 += tickcount;
 		clockgoal6502 = clockticks6502;
+		poll_status = regs.status;
 		return;
     }
 
@@ -321,6 +347,7 @@ void exec6502(uint32_t tickcount) {
     while (clockticks6502 < clockgoal6502) {
         cpu_bus_index = 0;
         operand_is_immediate = false;
+        const uint8_t status_before = regs.status;
         opcode = fetch6502(regs.pc++, regs.k);
 
         cpu_pin_status_flags();
@@ -346,6 +373,7 @@ void exec6502(uint32_t tickcount) {
         if (penaltyn && !regs.e) clockticks6502++;
         if (penaltye && regs.e) clockticks6502++;
         if (penaltyd) clockticks6502++;
+        set_poll_status(status_before);
 
         instructions++;
 
@@ -354,14 +382,17 @@ void exec6502(uint32_t tickcount) {
 }
 
 void step6502() {
+	step_waited = waiting;
 	if (waiting) {
 		++clockticks6502;
 		clockgoal6502 = clockticks6502;
+		poll_status = regs.status;
 		return;
 	}
 
     opcode_addr = regs.pc;
     cpu_bus_index = 0;
+    const uint8_t status_before = regs.status;
 
     operand_is_immediate = false;
     opcode = fetch6502(regs.pc++, regs.k);
@@ -391,6 +422,7 @@ void step6502() {
     if (penaltye && regs.e) clockticks6502++;
     if (penaltyd) clockticks6502 ++;
     clockgoal6502 = clockticks6502;
+    set_poll_status(status_before);
 
     instructions++;
 
@@ -485,5 +517,6 @@ cpu_state_load(ss_reader *r)
 	clockticks6502 = ss_get_u32(r);
 	clockgoal6502  = ss_get_u32(r);
 	instructions   = ss_get_u32(r);
+	cpu_irq_poll_sync();
 	ss_close(r);
 }
