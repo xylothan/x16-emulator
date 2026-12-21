@@ -1134,6 +1134,19 @@ if(TARGET audio_catch_up_test)
     endif()
 endif()
 
+# The output mix against the X16's line out.
+x16_add_test(audio_mix NEEDS_SDL
+    SOURCES tests/test_audio_mix.c tests/support/harness.c)
+
+if(TARGET audio_mix_test)
+    if(TARGET SDL2::SDL2)
+        target_link_libraries(audio_mix_test PRIVATE SDL2::SDL2)
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(audio_mix_test PRIVATE m)
+    endif()
+endif()
+
 # VERA stepped up to an access within an instruction, then the rest after it.
 x16_add_test(vera_catch_up NEEDS_SDL
     SOURCES tests/test_vera_catch_up.c tests/support/video_fixture.c tests/support/harness.c

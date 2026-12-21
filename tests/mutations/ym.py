@@ -908,6 +908,40 @@ MUTATIONS = [
         "caught_by": ["audio_catch_up"],
     },
     {
+        "name": "VERA mixed at the developer board's double level",
+        "file": "src/audio.c",
+        # hwtest HW9 PCM volume 14 and 15.
+        "find": "*out_l = (vera_out_l >> 14)",
+        "into": "*out_l = (vera_out_l >> 13)",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "YM mixed at the developer board's level",
+        "file": "src/audio.c",
+        # hwtest HW9 YM sections.
+        "find": "#define YM_MIX 21529",
+        "into": "#define YM_MIX 32768",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "YM 1 dB off the hardware's level",
+        "file": "src/audio.c",
+        "find": "#define YM_MIX 21529",
+        "into": "#define YM_MIX 24156",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "MIDI synth left at four times VERA",
+        "file": "src/audio.c",
+        "find": "ym_mix(ym_out_l) + (fs_out_l >> 13)",
+        "into": "ym_mix(ym_out_l) + (fs_out_l >> 12)",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
         "name": "YM2151 an operator reads a channel register latched at its own cycle",
         "file": "src/extern/ymfm/src/ymfm_opm.h",
         "find": "choffs + 8 * scan < cycle",
