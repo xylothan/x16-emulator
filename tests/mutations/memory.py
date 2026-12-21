@@ -13,8 +13,8 @@ MUTATIONS = [
         "name": "a debug read of slow I/O costs cycles",
         "file": "src/memory.c",
         # The write path guards alike, so the pattern includes the read's continuation.
-        "find": "if (!debugOn && address >= 0x9fa0) {\n\t\t// slow IO5-7 range\n\t\tclockticks6502 += 3;\n\t}\n\tif (address >= 0x9f00 && address < 0x9f10) {",
-        "into": "if (address >= 0x9fa0) {\n\t\t// slow IO5-7 range\n\t\tclockticks6502 += 3;\n\t}\n\tif (address >= 0x9f00 && address < 0x9f10) {",
+        "find": "\t\t// slow IO2 range\n\t\tif (!debugOn) {\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif ((address & 0x01) != 0) {",
+        "into": "\t\t// slow IO2 range\n\t\tif (true) {\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif ((address & 0x01) != 0) {",
         "count": 1,
         "caught_by": ["debugon_contract"],
     },
@@ -110,8 +110,8 @@ MUTATIONS = [
         "name": "a program write to slow I/O is free",
         "file": "src/memory.c",
         # The other side of the same guard: an executed store still costs cycles.
-        "find": "\t\tif (!debugOn && address >= 0x9fa0) {\n\t\t\t// slow IO5-7 range\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif (address >= 0x9f00 && address < 0x9f10) {",
-        "into": "\t\tif (false && address >= 0x9fa0) {\n\t\t\t// slow IO5-7 range\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif (address >= 0x9f00 && address < 0x9f10) {",
+        "find": "\t\t\t// slow IO2 range\n\t\t\tif (!debugOn) {\n\t\t\t\tclockticks6502 += 3;\n\t\t\t}\n\t\t\t// Both ports are partially decoded.",
+        "into": "\t\t\t// slow IO2 range\n\t\t\tif (false) {\n\t\t\t\tclockticks6502 += 3;\n\t\t\t}\n\t\t\t// Both ports are partially decoded.",
         "count": 1,
         "caught_by": ["debug_write_path"],
     },

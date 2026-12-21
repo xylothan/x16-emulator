@@ -47,14 +47,10 @@ test_a_debug_write_spends_no_cycles(void)
 	debug_write6502(ADDR_SLOW_IO, 0, 0x42);
 	check_eq(clockticks6502, 0, "the debugger's write to the same address spends none");
 
-	// The other slow range, which charges from a different branch.
+	// IO3-IO7.
 	reset();
 	write6502(0x9FA0, 0, 0x42);
-	check_eq(clockticks6502, 3, "and the same holds in the slow IO5-7 range");
-
-	reset();
-	debug_write6502(0x9FA0, 0, 0x42);
-	check_eq(clockticks6502, 0, "where the debugger's write is also free");
+	check_eq(clockticks6502, 0, "a program write to IO3-IO7 spends none");
 
 	// Plain RAM costs nothing either way, which keeps the above honest.
 	reset();

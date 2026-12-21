@@ -348,10 +348,8 @@ cpu_access_offset(void)
 static uint8_t
 io_read(uint16_t address, bool debugOn)
 {
-	if (!debugOn && address >= 0x9fa0) {
-		// slow IO5-7 range
-		clockticks6502 += 3;
-	}
+	// Only IO2 ($9F40-$9F5F, the YM2151) inserts wait states. IO3-IO7
+	// ($9F60-$9FFF) run at full speed, as the rest of the I/O page does.
 	if (address >= 0x9f00 && address < 0x9f10) {
 		if (!debugOn) via1_catch_up(cpu_access_offset());
 		return via1_read(address & 0xf, debugOn);
@@ -522,10 +520,6 @@ real_write6502(uint16_t address, uint8_t bank, uint8_t value, bool debugOn)
 			if (io_write_tap) {
 				io_write_tap(address, value);
 			}
-		}
-		if (!debugOn && address >= 0x9fa0) {
-			// slow IO5-7 range
-			clockticks6502 += 3;
 		}
 		if (address >= 0x9f00 && address < 0x9f10) {
 			if (!debugOn) via1_catch_up(cpu_access_offset());

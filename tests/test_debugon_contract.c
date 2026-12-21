@@ -103,7 +103,7 @@ test_debug_read_moves_no_state(void)
 }
 
 // ---- A debug read costs no cycles ------------------------------------------
-// The slow I/O ranges charge three cycles on a real access.
+// IO2 charges three cycles on a real access; IO3-IO7 charge none.
 
 static void
 test_debug_read_costs_nothing(void)
@@ -117,14 +117,13 @@ test_debug_read_costs_nothing(void)
 	read6502(0x9F41, 0);
 	check_eq(clockticks6502, 3, "and a real read of $9F41 costs three");
 
-	// $9FA0-$9FFF, the slow IO5-7 range.
-	fake_devices_reset();
-	debug_read(0x9FA0);
-	check_eq(clockticks6502, 0, "a debug read of $9FA0 costs no cycles");
-
-	fake_devices_reset();
-	read6502(0x9FA0, 0);
-	check_eq(clockticks6502, 3, "and a real read of $9FA0 costs three");
+	// $9F60-$9FFF, IO3-IO7.
+	static const uint16_t slots[] = { 0x9F60, 0x9F80, 0x9FA0, 0x9FC0, 0x9FE0, 0x9FFF };
+	for (size_t i = 0; i < sizeof slots / sizeof slots[0]; i++) {
+		fake_devices_reset();
+		read6502(slots[i], 0);
+		check_eq(clockticks6502, 0, "a real read of IO3-IO7 costs nothing");
+	}
 
 	// Plain RAM is free either way, which keeps the above honest.
 	fake_devices_reset();
