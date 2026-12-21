@@ -1293,6 +1293,13 @@ x16_add_test(debugon_contract NEEDS_SDL NEEDS_CPU_TABLES
             src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
             src/io_trace.c src/perf_budget.c)
 
+# Open bus: the I/O page's undriven addresses read the last data-bus value.
+x16_add_test(open_bus NEEDS_SDL NEEDS_CPU_TABLES
+    SOURCES tests/test_open_bus.c tests/support/fake_devices.c
+            tests/support/harness.c
+            src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
+            src/io_trace.c src/perf_budget.c)
+
 # RAM and ROM banking: the registers at $0000 and $0001 and the windows they
 # steer. Same real memory.c and fake devices as the debugOn tests.
 x16_add_test(memory_banking NEEDS_SDL NEEDS_CPU_TABLES

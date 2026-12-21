@@ -63,6 +63,7 @@ uint8_t read6502(uint16_t address, uint8_t bank);
 // fetched from data being read.
 uint8_t fetch6502(uint16_t address, uint8_t bank);
 void dummy6502(uint16_t address, uint8_t bank, bool write, uint8_t value);
+uint8_t memory_bus_value(void);
 uint8_t real_read6502(uint16_t address, uint8_t bank, bool debugOn, int16_t x16Bank);
 void write6502(uint16_t address, uint8_t bank, uint8_t value);
 void real_write6502(uint16_t address, uint8_t bank, uint8_t value, bool debugOn);

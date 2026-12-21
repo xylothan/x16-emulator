@@ -218,6 +218,16 @@ static void ym_lost_write(uint8_t reg, uint8_t val) {
 	       reg, val, format_addr(opcode_addr, regs.k, x16_bank_of(opcode_addr)));
 }
 
+// The last value on the data bus. An address nothing drives reads as this:
+// the bus holds its charge between cycles.
+static uint8_t bus_value;
+
+uint8_t
+memory_bus_value(void)
+{
+	return bus_value;
+}
+
 static inline uint8_t
 guest_read(uint16_t address, uint8_t bank) {
 	// Report access to uninitialized RAM (if option selected)
@@ -259,6 +269,7 @@ uint8_t
 read6502(uint16_t address, uint8_t bank) {
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
+	bus_value = value;
 	cpu_bus_index++;
 	if (debug_wp_armed_cpu_read > 0 && bank == 0 && debug_wp_check_read(address, value, false)) {
 		DEBUGBreakOnWatchpoint();
@@ -270,6 +281,7 @@ uint8_t
 fetch6502(uint16_t address, uint8_t bank) {
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
+	bus_value = value;
 	cpu_bus_index++;
 	if (debug_wp_armed_cpu_read > 0 && bank == 0 && debug_wp_check_read(address, value, true)) {
 		DEBUGBreakOnWatchpoint();
@@ -277,18 +289,23 @@ fetch6502(uint16_t address, uint8_t bank) {
 	return value;
 }
 
-// A bus cycle whose data the CPU discards. Only the I/O page can notice one.
-// The I/O decode uses the address alone; the 65C816's VDA and VPA do not take
-// part, so its internal cycles reach a device like any other.
+// A bus cycle whose data the CPU discards. Only the I/O page sees it as an
+// access; elsewhere it still leaves its value on the bus. The I/O decode uses
+// the address alone; the 65C816's VDA and VPA do not take part, so its
+// internal cycles reach a device like any other.
 void
 dummy6502(uint16_t address, uint8_t bank, bool write, uint8_t value)
 {
-	if ((!is_gen2 || bank == 0) && address >= 0x9f00 && address < 0xa000) {
-		if (write) {
+	if (!is_gen2) bank = 0;
+	if (write) {
+		if (bank == 0 && address >= 0x9f00 && address < 0xa000) {
 			real_write6502(address, 0, value, false);
-		} else {
-			(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);
 		}
+		bus_value = value;
+	} else if (bank == 0 && address >= 0x9f00 && address < 0xa000) {
+		bus_value = real_read6502(address, 0, false, USE_CURRENT_X16_BANK);
+	} else {
+		bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);
 	}
 	cpu_bus_index++;
 }
@@ -377,7 +394,7 @@ io_read(uint16_t address, bool debugOn)
 			}
 			return YM_read_status();
 		}
-		return 0x9f; // open bus read
+		return 0x9f; // YM2151 address port: not driven on a read
 	} else if (address >= 0x9fb0 && address < 0x9fc0) {
 		// emulator state
 		return emu_read(address & 0xf, debugOn);
@@ -386,7 +403,7 @@ io_read(uint16_t address, bool debugOn)
 		return midi_serial_read(address & 0xf, debugOn);
 	} else {
 		// future expansion
-		return 0x9f; // open bus read
+		return bus_value;
 	}
 }
 
@@ -440,6 +457,7 @@ void
 write6502(uint16_t address, uint8_t bank, uint8_t value)
 {
 	real_write6502(address, bank, value, false);
+	bus_value = value;
 	cpu_bus_index++;
 }
 
@@ -837,14 +855,15 @@ emu_read(uint8_t reg, bool debugOn)
 // ─── Save states ─────────────────────────────────────────────────────────────
 //
 // RAM (low RAM plus, on the 65C816 machine, its extra banks), every banked-RAM
-// bank, both bank selects, the latched YM2151 register address, and the
-// emulator's cycle-counter registers at $9FB8. ROM is not saved: it is part of
+// bank, both bank selects, the latched YM2151 register address, the
+// emulator's cycle-counter registers at $9FB8 and (from chunk version 2) the
+// last value on the data bus. ROM is not saved: it is part of
 // the machine's configuration, which a state is checked against.
 
 void
 memory_state_save(ss_writer *w)
 {
-	ss_begin(w, "MEM ", 1);
+	ss_begin(w, "MEM ", 2);
 	ss_put_u8(w, ram_bank);
 	ss_put_u8(w, rom_bank);
 	ss_put_u8(w, addr_ym);
@@ -852,13 +871,14 @@ memory_state_save(ss_writer *w)
 	ss_put_u32(w, clock_snap);
 	ss_put(w, RAM, RAM_SIZE);
 	ss_put(w, BRAM, BRAM_SIZE);
+	ss_put_u8(w, bus_value);
 	ss_end(w);
 }
 
 void
 memory_state_load(ss_reader *r)
 {
-	ss_open(r, "MEM ");
+	const int version = ss_open(r, "MEM ");
 	ram_bank   = ss_get_u8(r);
 	rom_bank   = ss_get_u8(r);
 	addr_ym    = ss_get_u8(r);
@@ -866,5 +886,6 @@ memory_state_load(ss_reader *r)
 	clock_snap = ss_get_u32(r);
 	ss_get(r, RAM, RAM_SIZE);
 	ss_get(r, BRAM, BRAM_SIZE);
+	bus_value  = version >= 2 ? ss_get_u8(r) : 0x9f;
 	ss_close(r);
 }
