@@ -918,6 +918,10 @@ x16_add_test(sdcard_spi NEEDS_SDL
     SOURCES tests/test_sdcard_spi.c tests/support/sdcard_fixture.c tests/support/harness.c
             src/sdcard.c src/sdcard_fat.c)
 
+# VERA's SPI controller, with the SD card stubbed.
+x16_add_test(vera_spi NEEDS_SDL
+    SOURCES tests/test_vera_spi.c tests/support/harness.c src/vera_spi.c)
+
 # Where screenshots, dumps and profile exports go: libc only.
 x16_add_test(export_paths
     SOURCES tests/test_export_paths.c tests/support/harness.c src/export_paths.c)

@@ -911,8 +911,9 @@ draw_sdcard_tab()
             "The VERA SPI port at $9F3E/$9F3F -- the only wire to the card. \"out\" is the "
             "byte being clocked to the card, \"in\" the byte that came back.");
     ImGui::SameLine();
-    ImGui::Text("select=%d  busy=%d  auto-tx=%d  out=$%02X  in=$%02X", spi.ss ? 1 : 0,
-                spi.busy ? 1 : 0, spi.autotx ? 1 : 0, spi.sending_byte, spi.received_byte);
+    ImGui::Text("select=%d  busy=%d  auto-tx=%d  slow=%d  out=$%02X  in=$%02X", spi.ss ? 1 : 0,
+                spi.busy ? 1 : 0, spi.autotx ? 1 : 0, spi.slow ? 1 : 0, spi.sending_byte,
+                spi.received_byte);
     tip("The VERA SPI port at $9F3E/$9F3F -- the only wire to the card.");
 
     ImGui::Separator();
