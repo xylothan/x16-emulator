@@ -222,6 +222,27 @@ static void ym_lost_write(uint8_t reg, uint8_t val) {
 // the bus holds its charge between cycles.
 static uint8_t bus_value;
 
+// The 65C816 puts the bank address on the data bus in the first half of every
+// cycle, so that is what an undriven address reads (hwtest HW0B, HW1, HW2 on a
+// W65C816S; measured for bank 0).
+static inline void
+bus_cycle_start(uint8_t bank)
+{
+	if (regs.is65c816) {
+		bus_value = bank;
+	}
+}
+
+// Undriven banked RAM or ROM.
+static inline uint8_t
+open_bank_read(uint16_t address, bool debugOn)
+{
+	if (regs.is65c816) {
+		return debugOn ? 0 : bus_value;
+	}
+	return (address >> 8) & 0xff;
+}
+
 uint8_t
 memory_bus_value(void)
 {
@@ -267,6 +288,7 @@ guest_read(uint16_t address, uint8_t bank) {
 // debug_read6502() and never arrive here.
 uint8_t
 read6502(uint16_t address, uint8_t bank) {
+	bus_cycle_start(bank);
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
 	bus_value = value;
@@ -279,6 +301,7 @@ read6502(uint16_t address, uint8_t bank) {
 
 uint8_t
 fetch6502(uint16_t address, uint8_t bank) {
+	bus_cycle_start(bank);
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
 	bus_value = value;
@@ -296,6 +319,7 @@ fetch6502(uint16_t address, uint8_t bank) {
 void
 dummy6502(uint16_t address, uint8_t bank, bool write, uint8_t value)
 {
+	bus_cycle_start(bank);
 	if (!is_gen2) bank = 0;
 	if (write) {
 		if (bank == 0 && address >= 0x9f00 && address < 0xa000) {
@@ -433,7 +457,7 @@ io_read(uint16_t address, bool debugOn)
 		return midi_serial_read(address & 0xf, debugOn);
 	} else {
 		// future expansion
-		return bus_value;
+		return debugOn && regs.is65c816 ? 0 : bus_value;
 	}
 }
 
@@ -468,7 +492,7 @@ real_read6502(uint16_t address, uint8_t bank, bool debugOn, int16_t x16Bank)
 		if (ramBank < num_ram_banks) {
 			return BRAM[(ramBank << 13) + address - 0xa000];
 		} else {
-			return (address >> 8) & 0xff; // open bus read
+			return open_bank_read(address, debugOn);
 		}
 	} else { // banked ROM
 		int romBank = x16Bank >= 0 ? (uint8_t)x16Bank : rom_bank;
@@ -476,7 +500,7 @@ real_read6502(uint16_t address, uint8_t bank, bool debugOn, int16_t x16Bank)
 			return ROM[(romBank << 14) + address - 0xc000];
 		} else {
 			if (!CART) {
-				return (address >> 8) & 0xff; // open bus read
+				return open_bank_read(address, debugOn);
 			}
 			return cartridge_read(address, romBank);
 		}

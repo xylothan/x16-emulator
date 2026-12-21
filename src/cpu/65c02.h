@@ -132,7 +132,7 @@ static void tsb() {
     result = acc_for_mode() & value;                // calculate A & memory
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
     result = value | acc_for_mode(); 				// Write back value read, A bits are set.
-    rmw_put(result, memory_16bit());
+    rmw_put_as(result, memory_16bit(), false);
 }
 
 static void trb() {
@@ -141,7 +141,7 @@ static void trb() {
     result = acc_for_mode() & value;  			// calculate A & memory
     zerocalc(result, memory_16bit()); 								// Set Z flag from this.
     result = value & (memory_16bit() ? regs.c ^ 0xFFFF : regs.a ^ 0xFF); 		    	// Write back value read, A bits are clear.
-    rmw_put(result, memory_16bit());
+    rmw_put_as(result, memory_16bit(), false);
 }
 
 // *******************************************************************************************

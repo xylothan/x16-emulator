@@ -190,6 +190,9 @@ mode_of(const pt_case *c)
 //                         effective address, not the last operand byte.
 //   $11 $31 $51 $71 $91   The indexing cycle re-reads the pointer's high byte,
 //   $B1 $D1 $F1           not the zero-page operand.
+//
+// And on a W65C816S with E=1 (HW1 record $41, measured for $0C and $1C):
+//   $04 $0C $14 $1C       TSB and TRB do not write the old value back.
 
 // Opcodes recorded in a form one step cannot compare; counted separately.
 //   $44 MVP, $54 MVN   Move one byte per execution and rewind PC so the

@@ -5,6 +5,8 @@
 // ORACLE: hwtest HW1 record $41 on a W65C02S X16 (VERA 49.2.0): VERA ADDR0
 // steps per instruction on DATA0, overriding the 65C02 traces for the
 // indexing cycle without a carry.
+// ORACLE: hwtest HW1 record $41 and HW10 record $C1 on a W65C816S X16: ADDR0
+// steps and bytes written, for TSB, TRB, MVN and MVP.
 // ORACLE: Commander X16 Developer Edition schematic Rev 1.1: U30 (74ACT138)
 // selects I/O from A5-A15 alone; CPU pin 39 (65C816 VDA) is not connected.
 
@@ -62,6 +64,10 @@ static const bus_case cases[] = {
 	// $EE: E=1 writes the old value in the modify cycle, E=0 reads.
 	{ "65C816 E=1 INC abs",       C816_EMU,    { 0xEE, 0x23, 0x9F }, 0x00, false, 1, 2 },
 	{ "65C816 E=0 INC abs",       C816_NATIVE, { 0xEE, 0x23, 0x9F }, 0x00, false, 2, 1 },
+	// $0C, $1C: E=1 does not write the old value.
+	{ "65C816 E=1 TSB abs",       C816_EMU,    { 0x0C, 0x23, 0x9F }, 0x00, false, 2, 1 },
+	{ "65C816 E=1 TRB abs",       C816_EMU,    { 0x1C, 0x23, 0x9F }, 0x00, false, 2, 1 },
+	{ "65C816 E=0 TSB abs",       C816_NATIVE, { 0x0C, 0x23, 0x9F }, 0x00, false, 2, 1 },
 	// $BD: the indexing cycle reads the uncarried address $9F23; the read is at $A023.
 	{ "65C816 LDA abs,X crossing", C816_EMU,   { 0xBD, 0x80, 0x9F }, 0xA3, false, 1, 0 },
 	// $60: two pulls, then a cycle at S.
@@ -137,6 +143,29 @@ test_back_to_back_port_read(void)
 	check_eq(read6502(0x9F24, 0), 0x13, "the other port keeps its own timing");
 }
 
+// One byte of a block move: the write, then two cycles at the destination.
+static void
+block_move(uint8_t opcode, const char *name)
+{
+	fake_devices_reset();
+	memory_reset();
+	reset6502(true);
+	regs.e = 0;
+	regs.status &= (uint8_t) ~(FLAG_MEMORY_WIDTH | FLAG_INDEX_WIDTH);
+	write6502(CODE, 0, opcode);
+	write6502(CODE + 1, 0, 0);
+	write6502(CODE + 2, 0, 0);
+	regs.pc = CODE;
+	regs.x  = 0x0610;
+	regs.y  = 0x9F23;
+	regs.c  = 0;
+	step6502();
+	check_eq(fake_dev[FAKE_VERA].writes, 1, name);
+	check_eq(fake_dev[FAKE_VERA].reads, 2, name);
+	check_eq(cpu_bus_index, 7, name);
+	check_eq(regs.y, opcode == 0x54 ? 0x9F24 : 0x9F22, name);
+}
+
 int
 main(void)
 {
@@ -145,6 +174,8 @@ main(void)
 	}
 	rmw_value(0xFE, 0x11, "65C02 INC abs,X modifies the first read");
 	rmw_value(0xDE, 0x0F, "65C02 DEC abs,X modifies the first read");
+	block_move(0x54, "65C816 MVN to DATA0");
+	block_move(0x44, "65C816 MVP to DATA0");
 	test_back_to_back_port_read();
 	return x16_test_summary("cpu_dummy_cycles");
 }

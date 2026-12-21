@@ -247,9 +247,10 @@ static void putvalue(uint16_t saveval, bool use16Bit) {
 // The modify cycle of a read-modify-write, then the write.
 //   W65C02S: the operand address is read again.
 //   W65C816S, E=1: the unmodified value is written back, with VDA and VPA low.
+//     TSB and TRB do not write it (hwtest HW1 record $41 on a W65C816S).
 //   W65C816S, E=0: internal cycle at the last byte read; a 16-bit result is
 //   written high byte first.
-static void rmw_put(uint16_t saveval, bool use16Bit) {
+static void rmw_put_as(uint16_t saveval, bool use16Bit, bool writes_back) {
     if (addressing_is_acc) {
         putvalue(saveval, use16Bit);
         return;
@@ -257,7 +258,7 @@ static void rmw_put(uint16_t saveval, bool use16Bit) {
     if (!regs.is65c816) {
         dummy6502((uint16_t)ea, bank_byte(ea), false, 0);
     } else if (regs.e) {
-        dummy6502((uint16_t)ea, bank_byte(ea), true, (uint8_t)value);
+        dummy6502((uint16_t)ea, bank_byte(ea), writes_back, (uint8_t)value);
     } else if (use16Bit) {
         dummy6502((uint16_t)(ea + 1), wrappedBankByte(ea), false, 0);
     } else {
@@ -269,6 +270,10 @@ static void rmw_put(uint16_t saveval, bool use16Bit) {
     } else {
         write6502((uint16_t)ea, bank_byte(ea), saveval & 0x00FF);
     }
+}
+
+static void rmw_put(uint16_t saveval, bool use16Bit) {
+    rmw_put_as(saveval, use16Bit, true);
 }
 
 // The extra cycle of a 65C02 decimal ADC or SBC re-reads the operand address.

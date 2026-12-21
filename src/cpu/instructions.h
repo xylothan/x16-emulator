@@ -976,9 +976,17 @@ static void tsc() {
     signcalc(regs.c, 1);
 }
 
+// A block move's last two cycles are internal, at the destination address
+// (hwtest HW10 record $C1).
+static void block_move_idle(uint16_t dest, uint8_t bank) {
+    dummy6502(dest, bank, false, 0);
+    dummy6502(dest, bank, false, 0);
+}
+
 static void mvn() {
     uint8_t sourceBank = ea >> 8;
     uint8_t destBank = ea;
+    const uint16_t dest = index_16bit() ? regs.y : regs.yl;
     regs.db = destBank;
 
     if (index_16bit()) {
@@ -986,6 +994,7 @@ static void mvn() {
     } else {
         write6502(regs.yl++, destBank, read6502(regs.xl++, sourceBank));
     }
+    block_move_idle(dest, destBank);
     if (--regs.c != 0xFFFF) {
         regs.pc -= 3;
     }
@@ -994,6 +1003,7 @@ static void mvn() {
 static void mvp() {
     uint8_t sourceBank = ea >> 8;
     uint8_t destBank = ea;
+    const uint16_t dest = index_16bit() ? regs.y : regs.yl;
     regs.db = ea;
 
     if (index_16bit()) {
@@ -1001,6 +1011,7 @@ static void mvp() {
     } else {
         write6502(regs.yl--, destBank, read6502(regs.xl--, sourceBank));
     }
+    block_move_idle(dest, destBank);
     if (--regs.c != 0xFFFF) {
         regs.pc -= 3;
     }
