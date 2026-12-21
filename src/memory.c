@@ -362,6 +362,32 @@ cpu_access_offset(void)
 	return (unsigned)(clockticks6502 + cpu_bus_index - cpu_step_base);
 }
 
+// VERA acts on a data-port read once the strobe has ended and passed its
+// three-stage synchroniser (top.v:258-266); only then does the address step
+// and the fetch-ahead start (addr_data.v:549-552, 893-896). A read of the same
+// port on the very next CPU cycle comes before that fetch lands and returns the
+// byte the previous read returned, though the address still steps. Two such
+// reads happen only inside one instruction (a read-modify-write, an indexing
+// cycle), so this needs no saving.
+static uint32_t data_port_cycle[2];
+static uint8_t  data_port_value[2];
+static bool     data_port_valid[2];
+
+static uint8_t
+vera_data_port_read(uint16_t address)
+{
+	const int port = (address & 0x1f) - 3;
+	const uint32_t now = clockticks6502 + cpu_bus_index;
+	uint8_t value = video_read(address & 0x1f, false);
+	if (data_port_valid[port] && now - data_port_cycle[port] == 1) {
+		value = data_port_value[port];
+	}
+	data_port_cycle[port] = now;
+	data_port_value[port] = value;
+	data_port_valid[port] = true;
+	return value;
+}
+
 static uint8_t
 io_read(uint16_t address, bool debugOn)
 {
@@ -377,6 +403,9 @@ io_read(uint16_t address, bool debugOn)
 		if (!debugOn && !headless) {
 			video_catch_up(cpu_access_offset());
 			audio_catch_up(cpu_access_offset());
+		}
+		if (!debugOn && ((address & 0x1f) == 3 || (address & 0x1f) == 4)) {
+			return vera_data_port_read(address);
 		}
 		return video_read(address & 0x1f, debugOn);
 	} else if (address >= 0x9f40 && address < 0x9f60) {

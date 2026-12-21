@@ -41,6 +41,10 @@ typedef struct {
 
 extern fake_dev_log_t fake_dev[FAKE_DEV_COUNT];
 
+// When not negative, real reads of VERA DATA0/DATA1 return this value and then
+// increment it. Reset to -1.
+extern int fake_vera_data_seq;
+
 const char *fake_dev_name(fake_dev_t dev);
 
 // Clear every log and every device's state. Also zeroes the CPU cycle counter,

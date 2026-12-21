@@ -347,17 +347,22 @@ static inline bool index_cycle_is_unconditional(void) {
     }
 }
 
-// The indexing cycle. The 65C02 re-reads the last operand byte; the 65C816
-// presents the address before the carry, with VDA and VPA low.
-static inline void index_dummy(uint32_t base, uint16_t last_operand) {
+// The indexing cycle. The 65C816 presents the address before the carry, with
+// VDA and VPA low. The 65C02 re-reads `last`, the last byte it fetched for the
+// address, when the index carries; when it does not, absolute indexing reads
+// the effective address itself (on the X16, measured: STA $9F23,X with X=0
+// steps VERA's ADDR0 twice).
+static inline void index_dummy(uint32_t base, uint16_t last, bool absolute) {
     const bool crossed = (base & 0xFFFF00) != (ea & 0xFFFF00);
     if (!crossed && !index_16bit() && !index_cycle_is_unconditional()) {
         return;
     }
     if (regs.is65c816) {
         dummy6502((uint16_t)((base & 0xFF00) | (ea & 0x00FF)), bank_byte(base), false, 0);
+    } else if (!crossed && absolute) {
+        dummy6502((uint16_t)ea, regs.k, false, 0);
     } else {
-        dummy6502(last_operand, regs.k, false, 0);
+        dummy6502(last, regs.k, false, 0);
     }
 }
 

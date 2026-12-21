@@ -80,6 +80,7 @@ fake_devices_reset(void)
 	}
 
 	memset(fake_dev, 0, sizeof fake_dev);
+	fake_vera_data_seq = -1;
 	clockticks6502 = 0;
 	cpu_step_base  = 0;
 	cpu_bus_index  = 0;
@@ -119,7 +120,17 @@ fake_devices_total_writes(void)
 
 uint8_t via1_read(uint8_t reg, bool debug)  { return note_read(FAKE_VIA1, reg, debug); }
 uint8_t via2_read(uint8_t reg, bool debug)  { return note_read(FAKE_VIA2, reg, debug); }
-uint8_t video_read(uint8_t reg, bool debug) { return note_read(FAKE_VERA, reg, debug); }
+int fake_vera_data_seq = -1;
+
+uint8_t
+video_read(uint8_t reg, bool debug)
+{
+	const uint8_t value = note_read(FAKE_VERA, reg, debug);
+	if (fake_vera_data_seq >= 0 && !debug && (reg == 3 || reg == 4)) {
+		return (uint8_t)fake_vera_data_seq++;
+	}
+	return value;
+}
 uint8_t midi_serial_read(uint8_t reg, bool debug) { return note_read(FAKE_MIDI, reg, debug); }
 
 static void

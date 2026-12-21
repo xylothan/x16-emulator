@@ -2,6 +2,9 @@
 //
 // ORACLE: SingleStepTests/65x02 wdc65c02/v1 and SingleStepTests/65816 v1, the
 // per-cycle bus traces in tests/pt/, for each opcode named below.
+// ORACLE: hwtest HW1 record $41 on a W65C02S X16 (VERA 49.2.0): VERA ADDR0
+// steps per instruction on DATA0, overriding the 65C02 traces for the
+// indexing cycle without a carry.
 // ORACLE: Commander X16 Developer Edition schematic Rev 1.1: U30 (74ACT138)
 // selects I/O from A5-A15 alone; CPU pin 39 (65C816 VDA) is not connected.
 
@@ -32,15 +35,22 @@ typedef struct {
 } bus_case;
 
 static const bus_case cases[] = {
-	// $EE, $FE, $0E, $0C: read, read, write at the operand.
+	// $EE, $0E, $0C: read, read, write at the operand.
 	{ "65C02 INC abs",            C02, { 0xEE, 0x23, 0x9F }, 0x00, false, 2, 1 },
-	{ "65C02 INC abs,X",          C02, { 0xFE, 0x22, 0x9F }, 0x01, false, 2, 1 },
 	{ "65C02 ASL abs",            C02, { 0x0E, 0x23, 0x9F }, 0x00, false, 2, 1 },
 	{ "65C02 TSB abs",            C02, { 0x0C, 0x23, 0x9F }, 0x00, false, 2, 1 },
 	// $AD, $8D: one access.
 	{ "65C02 LDA abs",            C02, { 0xAD, 0x23, 0x9F }, 0x00, false, 1, 0 },
 	{ "65C02 STA abs",            C02, { 0x8D, 0x23, 0x9F }, 0x00, false, 0, 1 },
-	// $BD, $9D: the indexing cycle re-reads the last operand byte.
+	// $FE, $DE, $9D, $9E without a carry: the indexing cycle reads the operand.
+	{ "65C02 INC abs,X",          C02, { 0xFE, 0x22, 0x9F }, 0x01, false, 3, 1 },
+	{ "65C02 DEC abs,X",          C02, { 0xDE, 0x22, 0x9F }, 0x01, false, 3, 1 },
+	{ "65C02 STA abs,X",          C02, { 0x9D, 0x22, 0x9F }, 0x01, false, 1, 1 },
+	{ "65C02 STZ abs,X",          C02, { 0x9E, 0x22, 0x9F }, 0x01, false, 1, 1 },
+	// $BD, $7E without a carry: no indexing cycle.
+	{ "65C02 LDA abs,X",          C02, { 0xBD, 0x22, 0x9F }, 0x01, false, 1, 0 },
+	{ "65C02 ROR abs,X",          C02, { 0x7E, 0x22, 0x9F }, 0x01, false, 2, 1 },
+	// $BD, $9D with a carry: the indexing cycle re-reads the last operand byte.
 	{ "65C02 LDA abs,X crossing", C02, { 0xBD, 0xFF, 0x9E }, 0x24, false, 1, 0 },
 	{ "65C02 STA abs,X crossing", C02, { 0x9D, 0xFF, 0x9E }, 0x24, false, 0, 1 },
 	// $6D, $ED: D=1 reads the operand again.
@@ -90,11 +100,51 @@ run(const bus_case *c)
 	check_eq(fake_dev[FAKE_VERA].writes, c->writes, c->name);
 }
 
+// ORACLE: hwtest HW1 record $41: INC $9F23,X with X=0 over VRAM $10 $20 ...
+// steps ADDR0 four times and writes $11; DEC writes $0F.
+// ORACLE: VERA top.v:258-266, addr_data.v:549-552: the fetch-ahead follows the
+// synchronised end of the read strobe.
+static void
+rmw_value(uint8_t opcode, uint8_t want, const char *name)
+{
+	fake_devices_reset();
+	memory_reset();
+	reset6502(false);
+	const uint8_t code[3] = { opcode, 0x22, 0x9F };
+	for (int i = 0; i < 3; i++) {
+		write6502((uint16_t)(CODE + i), 0, code[i]);
+	}
+	regs.pc = CODE;
+	regs.xl = 1;
+	fake_vera_data_seq = 0x10;
+	step6502();
+	check_eq(fake_dev[FAKE_VERA].reads, 3, name);
+	check_eq(fake_dev[FAKE_VERA].last_value, want, name);
+}
+
+static void
+test_back_to_back_port_read(void)
+{
+	fake_devices_reset();
+	fake_vera_data_seq = 0x10;
+	clockticks6502 = 100;
+	cpu_bus_index = 0;
+	check_eq(read6502(0x9F23, 0), 0x10, "a data port read");
+	check_eq(read6502(0x9F23, 0), 0x10, "the next cycle's read returns the same byte");
+	clockticks6502 = 200;
+	cpu_bus_index = 0;
+	check_eq(read6502(0x9F23, 0), 0x12, "a later read returns the fetched byte");
+	check_eq(read6502(0x9F24, 0), 0x13, "the other port keeps its own timing");
+}
+
 int
 main(void)
 {
 	for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
 		run(&cases[i]);
 	}
+	rmw_value(0xFE, 0x11, "65C02 INC abs,X modifies the first read");
+	rmw_value(0xDE, 0x0F, "65C02 DEC abs,X modifies the first read");
+	test_back_to_back_port_read();
 	return x16_test_summary("cpu_dummy_cycles");
 }

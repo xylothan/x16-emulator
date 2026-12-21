@@ -184,6 +184,13 @@ mode_of(const pt_case *c)
 	return x8 ? MODE_M16X8 : MODE_M16X16;
 }
 
+// Bus traces the X16 contradicts (hwtest HW1 on a W65C02S), so the baseline
+// records them short of the case count:
+//   $99 $9D $9E $DE $FE   Without a carry, the indexing cycle reads the
+//                         effective address, not the last operand byte.
+//   $11 $31 $51 $71 $91   The indexing cycle re-reads the pointer's high byte,
+//   $B1 $D1 $F1           not the zero-page operand.
+
 // Opcodes recorded in a form one step cannot compare; counted separately.
 //   $44 MVP, $54 MVN   Move one byte per execution and rewind PC so the
 //                      instruction runs again, which is what makes a block move

@@ -31,8 +31,8 @@ MUTATIONS = [
         "name": "a dummy bus cycle is not counted",
         "file": "src/memory.c",
         # SingleStepTests wdc65c02/v1 $EE: the write is cycle 5.
-        "find": "(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);\n\t\t}\n\t}\n\tcpu_bus_index++;",
-        "into": "(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);\n\t\t}\n\t}",
+        "find": "bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);\n\t}\n\tcpu_bus_index++;",
+        "into": "bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);\n\t}",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -167,8 +167,8 @@ MUTATIONS = [
     {
         "name": "a VERA read does not bring the sound chips up to its cycle",
         "file": "src/memory.c",
-        "find": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t\taudio_catch_up(cpu_access_offset());\n\t\t}\n\t\treturn video_read",
-        "into": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t}\n\t\treturn video_read",
+        "find": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t\taudio_catch_up(cpu_access_offset());\n\t\t}\n\t\tif (!debugOn && ((address & 0x1f) == 3",
+        "into": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t}\n\t\tif (!debugOn && ((address & 0x1f) == 3",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -188,5 +188,13 @@ MUTATIONS = [
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
+    {
+        "name": "a back-to-back data port read is fresh",
+        "file": "src/memory.c",
+        # hwtest HW1 record $41: INC $9F23,X writes the first byte read plus one.
+        "find": "now - data_port_cycle[port] == 1",
+        "into": "now - data_port_cycle[port] == 0",
+        "count": 1,
+        "caught_by": ["cpu_dummy_cycles"],
+    },
 ]
-

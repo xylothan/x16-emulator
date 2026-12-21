@@ -339,4 +339,13 @@ MUTATIONS = [
         "requires": "tests/pt/wdc65c02.bin",
         "caught_by": ["processor_tests"],
     },
+    {
+        "name": "the uncarried indexing cycle re-reads the operand",
+        "file": "src/cpu/support.h",
+        # hwtest HW1 record $41: STA $9F23,X with X=0 steps ADDR0 twice.
+        "find": "} else if (!crossed && absolute) {",
+        "into": "} else if (false && absolute) {",
+        "count": 1,
+        "caught_by": ["cpu_dummy_cycles", "cpu_access_cycles"],
+    },
 ]
