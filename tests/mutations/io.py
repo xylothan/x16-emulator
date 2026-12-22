@@ -197,6 +197,14 @@ MUTATIONS = [
         "caught_by": ["i2c_targets"],
     },
     {
+        "name": "an old SMC hold comes back as the cycle counter wraps",
+        "file": "src/i2c.c",
+        "find": "left != 0 && left <= HOLD_READ_ADDRESS_EMPTY;",
+        "into": "(int32_t)left > 0;",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
         "name": "the SMC's hold ends a cycle late",
         "file": "src/i2c.c",
         "find": "\tscl_hold_until = bus_cycle() + cycles;",

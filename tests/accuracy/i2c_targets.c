@@ -446,6 +446,20 @@ test_smc_holds_scl_for_another_address(void)
 }
 
 static void
+test_smc_releases_scl_for_good(void)
+{
+	fresh_bus();
+	unsigned h[9];
+	i2c_bus_start();
+	send_held(RTC << 1, h);
+	const uint32_t before = clockticks6502;
+	clockticks6502 += 0x80000000u;
+	check(!i2c_scl_held(), "no hold 2^31 cycles after the last");
+	clockticks6502 = before;
+	i2c_bus_stop();
+}
+
+static void
 test_smc_holds_scl_through_a_register_read(void)
 {
 	fresh_bus();
@@ -618,6 +632,7 @@ main(void)
 	test_smc_activity_led();
 	test_smc_reset();
 	test_smc_holds_scl_for_another_address();
+	test_smc_releases_scl_for_good();
 	test_smc_holds_scl_through_a_register_read();
 	test_smc_holds_scl_for_an_empty_reply();
 	test_smc_address_alone_leaves_nothing_to_receive();

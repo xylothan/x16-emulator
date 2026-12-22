@@ -120,7 +120,10 @@ bus_cycle(void)
 bool
 i2c_scl_held(void)
 {
-	return scl_hold && (int32_t)(bus_cycle() - scl_hold_until) < 0;
+	// No longer than the longest hold, so an old one does not come back when
+	// the cycle counter wraps.
+	const uint32_t left = scl_hold_until - bus_cycle();
+	return scl_hold && left != 0 && left <= HOLD_READ_ADDRESS_EMPTY;
 }
 
 static void

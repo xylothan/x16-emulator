@@ -16,9 +16,9 @@
 #include "export_paths.h"
 #include "compat.h"
 #include <limits.h>
+#include <math.h>
 #ifdef __MINGW32__
 #include <ctype.h>
-#include <math.h>
 #endif
 #include "cpu/fake6502.h"
 #include "timing.h"
