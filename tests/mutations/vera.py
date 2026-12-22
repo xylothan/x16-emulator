@@ -835,7 +835,7 @@ MUTATIONS = [
         "file": "src/video.c",
         # top.v:180, 240; hwtest HW0B
         "find": "if (ns < ((now >> b) & 1 ? rise_ns[b] : fall_ns[b])) {",
-        "into": "if (ns < fall_ns[b]) {",
+        "into": "if (ns < (true ? fall_ns[b] : rise_ns[b])) {",
         "count": 1,
         "caught_by": ["vera_port_bus"],
     },
