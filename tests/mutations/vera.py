@@ -822,6 +822,33 @@ MUTATIONS = [
         "caught_by": ["vera_port_bus"],
     },
     {
+        "name": "VERA SCANLINE never reads torn",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "late |= 1 << b;",
+        "into": "late |= 0;",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA SCANLINE bits rise as late as they fall",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "if (ns < ((now >> b) & 1 ? rise_ns[b] : fall_ns[b])) {",
+        "into": "if (ns < fall_ns[b]) {",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA SCANLINE tears for the debugger",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "return debugOn || ntsc_mode ? scanline & 0xFF : scanline_on_bus();",
+        "into": "return ntsc_mode ? scanline & 0xFF : scanline_on_bus();",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
         "name": "VERA's IRQ line is sampled at the step's end",
         "file": "src/video.c",
         # hwtest HW5 records $80 and $81.

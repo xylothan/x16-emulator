@@ -229,6 +229,49 @@ test_the_clocks_drift(void)
 	check(behind > 330 && behind < 342, "8 ppm: 336 dots behind");
 }
 
+static uint8_t
+scanline_at(uint16_t y, float ns, bool debug)
+{
+	vga_scan_pos_y = y;
+	vga_scan_pos_x = ns * 0.025f;
+	return video_read(8, debug);
+}
+
+// top.v:180, 240; the torn values are from hwtest HW0B and HW0C.
+static void
+test_scanline_read_as_it_steps(void)
+{
+	video_reset();
+	comp_first_frame = 0;
+	// Line y reads y + 1.
+	check_eq(scanline_at(0x5D, 3.0f, false), 0x5F, "$5D to $5E: bit 0 falls last");
+	check_eq(scanline_at(0xE3, 1.5f, false), 0xE7, "$E3 to $E4: bits 0 and 1 late");
+	check_eq(scanline_at(0x0F, 1.2f, false), 0x03, "$0F to $10: bit 4 rises after 2 and 3 fall");
+	check_eq(scanline_at(0x3F, 1.5f, false), 0x73, "$3F to $40: bits 4 and 5 late");
+	check_eq(scanline_at(0x5D, 0.1f, false), 0x5D, "just stepped: all bits old");
+	check_eq(scanline_at(0x5D, 5.1f, false), 0x5E, "5 ns on: the new line");
+	check_eq(scanline_at(0x5C, 3.0f, false), 0x5D, "bit 0 alone rising: old or new, never torn");
+	check_eq(scanline_at(0x5D, 3.0f, true), 0x5E, "the debugger reads the new line");
+}
+
+// 256 frames of reads, one in ten cycles.
+static void
+test_scanline_tears_only_with_drift(void)
+{
+	int torn[2] = { 0, 0 };
+	for (int k = 0; k < 2; k++) {
+		video_reset();
+		clock_drift_ppm = k ? 8.0f : 0.0f;
+		for (uint32_t c = 0; c < 256u * 13440; c++) {
+			video_step(8.0f, 10.0f, false);
+			torn[k] += video_read(8, false) != video_read(8, true);
+		}
+	}
+	clock_drift_ppm = 0;
+	check_eq(torn[0], 0, "0 ppm: no read comes near the step");
+	check(torn[1] > 0, "8 ppm: some do");
+}
+
 int
 main(void)
 {
@@ -244,5 +287,7 @@ main(void)
 	test_only_words_a_layer_reads_matter();
 	test_the_debugger_logs_nothing();
 	test_the_clocks_drift();
+	test_scanline_read_as_it_steps();
+	test_scanline_tears_only_with_drift();
 	return x16_test_summary("vera_port_bus");
 }

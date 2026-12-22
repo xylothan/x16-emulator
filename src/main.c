@@ -942,7 +942,8 @@ usage()
 	printf("-clock-drift <ppm>\n");
 	printf("\tRun the CPU this many parts per million fast against VERA, whose\n");
 	printf("\tclock is a separate oscillator on hardware: about 8 on the board\n");
-	printf("\tmeasured. The default, 0, meets every frame at the same CPU cycle.\n");
+	printf("\tmeasured. SCANLINE then reads torn now and then, as on hardware. The\n");
+	printf("\tdefault, 0, meets every frame at the same CPU cycle.\n");
 	printf("-disable-ym2151-irq\n");
 	printf("\tDisconnect the YM2151 IRQ from the emulated CPU, which hardware does\n");
 	printf("\tnot. Less host CPU: the YM2151 is otherwise rendered every instruction.\n");

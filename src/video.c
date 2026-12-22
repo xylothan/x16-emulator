@@ -3292,6 +3292,32 @@ comp_scanline(uint16_t y)
 	return prev >= 512 ? 511 : comp_line_counter(y) & 0x1FF;
 }
 
+// SCANLINE bits 0-7 as the CPU reads them. top.v:180 and 240 put the counter on
+// the bus unregistered, so a read ending just after it steps gets the bits that
+// have not switched yet as they were. In ns after the step, from the order and
+// share of the torn values in hwtest HW0B; the scale, about 5 ns, from the
+// counts in HW0B and HW0C. Bit 0 rising is not measured: it never shows.
+// The clocks locked, no read comes this close to the step.
+static uint8_t
+scanline_on_bus(void)
+{
+	static const float fall_ns[8] = { 5.0f, 1.9f, 0.9f, 1.0f, 2.4f, 1.9f, 0.9f, 0.5f };
+	static const float rise_ns[8] = { 0.5f, 0.3f, 0.8f, 0.0f, 1.4f, 0.5f, 0.0f, 0.2f };
+	const uint8_t now = (uint8_t)comp_scanline(vga_scan_pos_y);
+	const float   ns  = vga_scan_pos_x * (1000 / PIXEL_FREQ);
+	if (ns <= 0 || ns >= fall_ns[0]) { // 0: not stepped since the reset
+		return now;
+	}
+	const uint8_t old  = (uint8_t)comp_scanline(vga_scan_pos_y == 0 ? SCAN_HEIGHT - 1 : vga_scan_pos_y - 1);
+	uint8_t       late = 0;
+	for (int b = 0; b < 8; b++) {
+		if (ns < ((now >> b) & 1 ? rise_ns[b] : fall_ns[b])) {
+			late |= 1 << b;
+		}
+	}
+	return (now & ~late) | (old & late);
+}
+
 void
 video_catch_up(unsigned offset)
 {
@@ -5450,7 +5476,7 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 		case 0x05: return (io_dcsel << 1) | io_addrsel;
 		case 0x06: return ((irq_line & 0x100) >> 1) | ((scanline & 0x100) >> 2) | (ien & 0xF);
 		case 0x07: return isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
-		case 0x08: return scanline & 0xFF;
+		case 0x08: return debugOn || ntsc_mode ? scanline & 0xFF : scanline_on_bus();
 
 		case 0x09:
 		case 0x0A:
