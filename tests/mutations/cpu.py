@@ -339,4 +339,31 @@ MUTATIONS = [
         "requires": "tests/pt/wdc65c02.bin",
         "caught_by": ["processor_tests"],
     },
+    {
+        "name": "the uncarried indexing cycle re-reads the operand",
+        "file": "src/cpu/support.h",
+        # hwtest HW1 record $41: STA $9F23,X with X=0 steps ADDR0 twice.
+        "find": "} else if (!crossed && absolute) {",
+        "into": "} else if (false && absolute) {",
+        "count": 1,
+        "caught_by": ["cpu_dummy_cycles", "cpu_access_cycles"],
+    },
+    {
+        "name": "CLI's interrupt poll sees the new I",
+        "file": "src/cpu/fake6502.c",
+        # hwtest HW1 record $43: one more instruction runs after CLI and PLP.
+        "find": "poll_status = (opcode == 0x58 || opcode == 0x78 || opcode == 0x28) ? before : regs.status;",
+        "into": "poll_status = regs.status; (void)before;",
+        "count": 1,
+        "caught_by": ["cpu_irq_poll"],
+    },
+    {
+        "name": "leaving WAI costs no cycle",
+        "file": "src/cpu/fake6502.c",
+        # hwtest HW1 record $45.
+        "find": "if (waiting && step_waited) {\n        clockticks6502++;",
+        "into": "if (waiting && step_waited) {\n        clockticks6502 += 0;",
+        "count": 1,
+        "caught_by": ["cpu_irq_poll"],
+    },
 ]

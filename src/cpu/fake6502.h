@@ -19,6 +19,9 @@ extern void reset6502(bool c816);
 extern void step6502();
 extern void exec6502(uint32_t tickcount);
 extern void irq6502();
+// Make the next irq6502() decide on the registers as they stand, not on the
+// last instruction's poll: for an interrupt raised from outside a step.
+void cpu_irq_poll_sync(void);
 extern void nmi6502();
 extern uint32_t clockticks6502;
 extern uint8_t cpu_bus_index;

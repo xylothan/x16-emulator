@@ -3,8 +3,11 @@
 // ORACLE: SD Physical Layer Simplified Specification 9.10, chapter 7 (SPI
 // mode), quoted by section.
 //
+// hwtest HW7E: Ncr as the X16's card gave it.
+//
 // NOT COVERED: programming time (the card is never busy), CRC ON mode (CMD59),
-// CMD13 between CMD0 and the end of initialisation, reads.
+// CMD13 between CMD0 and the end of initialisation, the access time before a
+// read's data token.
 
 #include "support/harness.h"
 #include "support/sdcard_fixture.h"
@@ -51,6 +54,47 @@ command(uint8_t index, uint32_t arg)
 		if (!(r & 0x80)) return r;
 	}
 	return -1;
+}
+
+// 7.2.3: CRC16, G(x) = x^16 + x^12 + x^5 + 1.
+static uint16_t
+crc16(const uint8_t *b, int n)
+{
+	uint16_t r = 0;
+	for (int i = 0; i < n * 8; i++) {
+		const bool top = (r >> 15) ^ ((b[i / 8] >> (7 - i % 8)) & 1);
+		r = (uint16_t)(r << 1);
+		if (top) r ^= 0x1021;
+	}
+	return r;
+}
+
+// A command, then the $FF bytes before R1 (Ncr), with R1 in *r1.
+static int
+command_ncr(uint8_t index, uint32_t arg, uint8_t *r1)
+{
+	uint8_t c[6] = { (uint8_t)(0x40 | index), (uint8_t)(arg >> 24), (uint8_t)(arg >> 16),
+	                 (uint8_t)(arg >> 8), (uint8_t)arg, 0 };
+	c[5] = (uint8_t)(crc7(c) << 1 | 1);
+	for (int i = 0; i < 6; i++) xfer(c[i]);
+	for (int n = 0; n < 9; n++) {
+		*r1 = xfer(0xFF);
+		if (!(*r1 & 0x80)) return n;
+	}
+	return -1;
+}
+
+// After R1: the bytes up to the start token, then n bytes and the CRC16.
+static bool
+data_block(uint8_t *buf, int n, uint16_t *crc)
+{
+	uint8_t t = 0xFF;
+	for (int i = 0; i < 8 && t == 0xFF; i++) t = xfer(0xFF);
+	if (t != 0xFE) return false;
+	for (int i = 0; i < n; i++) buf[i] = xfer(0xFF);
+	*crc = (uint16_t)(xfer(0xFF) << 8);
+	*crc |= xfer(0xFF);
+	return true;
 }
 
 static void
@@ -284,10 +328,82 @@ test_a_state_keeps_the_write(void)
 	check(block_is(9, 0x90), "and written");
 }
 
+static void
+test_crc16_check_value(void)
+{
+	check_eq(crc16((const uint8_t *)"123456789", 9), 0x31C3, "7.2.3 polynomial, zero seed");
+}
+
+static void
+test_ncr_before_r1(void)
+{
+	fresh_card();
+	initialise();
+	uint8_t r1;
+	check_eq(command_ncr(58, 0, &r1), 1, "CMD58: one $FF before R1");
+	for (int i = 0; i < 4; i++) xfer(0xFF);
+	check_eq(command_ncr(13, 0, &r1), 1, "CMD13: one");
+	xfer(0xFF);
+	check_eq(command_ncr(17, 0, &r1), 2, "CMD17: two");
+	check_eq(r1, 0x00, "CMD17: R1 ready");
+}
+
+// 5.2, 5.3, 7.2.6: a register sent as a data block, its CRC7 in its last byte.
+static void
+check_register(uint8_t index, const char *what)
+{
+	uint8_t  reg[16];
+	uint16_t crc = 0;
+	uint8_t  r1;
+	check_eq(command_ncr(index, 0, &r1), 2, what);
+	check_eq(r1, 0x00, what);
+	check(data_block(reg, 16, &crc), what);
+	check_eq(crc, crc16(reg, 16), what);
+	unsigned r = 0;
+	for (int i = 0; i < 120; i++) {
+		r = (r << 1) | ((reg[i / 8] >> (7 - i % 8)) & 1);
+		if (r & 0x80) r ^= 0x89;
+	}
+	for (int i = 0; i < 7; i++) {
+		r <<= 1;
+		if (r & 0x80) r ^= 0x89;
+	}
+	check_eq(reg[15], (uint8_t)(r << 1 | 1), what);
+}
+
+static void
+test_csd_and_cid_carry_their_crcs(void)
+{
+	fresh_card();
+	initialise();
+	check_register(9, "CMD9 CSD");
+	xfer(0xFF);
+	check_register(10, "CMD10 CID");
+}
+
+static void
+test_a_read_carries_its_crc16(void)
+{
+	fresh_card();
+	initialise();
+	for (int i = 0; i < 512; i++) sdcard_fixture_image[512 + i] = (uint8_t)(i * 7 + 3);
+	uint8_t  r1;
+	uint8_t  buf[512];
+	uint16_t crc = 0;
+	command_ncr(17, 1, &r1);
+	check(data_block(buf, 512, &crc), "CMD17: a data block");
+	check(memcmp(buf, &sdcard_fixture_image[512], 512) == 0, "block 1's bytes");
+	check_eq(crc, crc16(buf, 512), "its CRC16");
+}
+
 int
 main(void)
 {
 	test_crc7_examples();
+	test_crc16_check_value();
+	test_ncr_before_r1();
+	test_csd_and_cid_carry_their_crcs();
+	test_a_read_carries_its_crc16();
 	test_cmd8_echoes_its_argument();
 	test_cmd8_checks_its_crc();
 	test_cmd58_sends_r1_then_the_ocr();

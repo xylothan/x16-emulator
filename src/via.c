@@ -36,6 +36,7 @@ typedef struct {
 	bool t2_zero;            // a PB6 fall took T2 to 0: the flag sets as the next cycle ends
 	bool pb7_output;
 	unsigned consumed;       // cycles stepped since the main loop last stepped
+	bool irq_pen;            // the IRQ flag at the end of the last step's penultimate cycle
 	// Pins, after the W65C22 datasheet (WDC): Table 2-5, Figures 4-3 to 4-7.
 	// Every W65C22S pin has a bus holder (5.3), so a port pin nothing drives
 	// keeps its last level.
@@ -591,8 +592,11 @@ via1_pa(void)
 {
 	return (~via[0].registers[3] & i2c_port.data_out) |					//I2C Data: PA0=1 if DDR bit is 0 (input) and data_out is 1; usage of data_out and data_in is a bit confusing...
 		(via[0].registers[3] & i2c_port.data_in) |						//I2C Data: PA0=1 if DDR bit is 1 (output) and data_in is 1
-		(~via[0].registers[3] & I2C_CLK_MASK ) |						//I2C Clock: PA1=1 if DDR bit is 0 (input), simulating an input pull-up
+		(~via[0].registers[3] & (i2c_scl_held() ? 0 : I2C_CLK_MASK)) |	//I2C Clock: PA1=1 if DDR bit is 0 (input), simulating an input pull-up, unless the SMC holds it
 		(via[0].registers[3] & i2c_port.clk_in) |						//I2C Clock: PA1=1 if DDR bit is 1 (output) and clk_in is 1, simulating a pin driven by the VIA
+		// The pad latch and clock read back as driven (hwtest HW7E $F0), and
+		// high when released, as the I2C pins and the pads take them.
+		((via[0].registers[1] | ~via[0].registers[3]) & (JOY_LATCH_MASK | JOY_CLK_MASK)) |
 		Joystick_data;
 }
 
@@ -647,8 +651,10 @@ via1_write(uint8_t reg, uint8_t value)
 		const uint8_t pa = via[0].registers[1] | ~via[0].registers[3];
 		i2c_port.data_in = pa & I2C_DATA_MASK;										//Sets data_in = 1 if the corresponding DDR bit is 0 (input), simulates a pull-up
 		i2c_port.clk_in = (pa & I2C_CLK_MASK) >> 1;									//Sets clk_in = 1 if pin is an input, simulates a pull-up
-		joystick_set_latch(via[0].registers[1] & JOY_LATCH_MASK);
-		joystick_set_clock(via[0].registers[1] & JOY_CLK_MASK);
+		i2c_step();     // the edge at the cycle of this write
+		// The pads see the pin level, as PA reads it back.
+		joystick_set_latch(pa & JOY_LATCH_MASK);
+		joystick_set_clock(pa & JOY_CLK_MASK);
 	}
 }
 
@@ -668,6 +674,30 @@ bool
 via1_irq()
 {
 	return (via[0].registers[13] & via[0].registers[14]) != 0;
+}
+
+// IRQB as the CPU's interrupt poll sees it for a step of `clocks` cycles, the
+// step not yet run through via1_step(). IRQB falls half a cycle after the flag
+// sets (W65C22S datasheet, Figure 2-3) and the CPU samples it as each cycle
+// ends; the 65C02 decides in an instruction's penultimate cycle. So the flag
+// counts if it was set by the end of the cycle two before the step's last
+// (hwtest HW1 records $44 and $45: T1's interrupt is taken two cycles after
+// the emulator otherwise took it). A one-cycle step (WAI) uses the flag kept
+// from the step before.
+bool
+via1_irq_line(unsigned clocks)
+{
+	via_t *v = &via[0];
+	bool line;
+	if (clocks >= 2) {
+		via_catch_up(v, clocks - 2);
+		line = via1_irq();
+		via_catch_up(v, clocks - 1);
+	} else {
+		line = v->irq_pen;
+	}
+	v->irq_pen = via1_irq();
+	return line;
 }
 
 //
@@ -836,15 +866,21 @@ via_unit_io(via_t *v, ss_writer *w, ss_reader *r, int version)
 		v->pb6 = true;
 		v->pb6_fell = v->t2_zero = false;
 	}
+	// Version 6 adds the flag the next step's interrupt poll may need.
+	if (w || version >= 6) {
+		if (w) ss_put_bool(w, v->irq_pen); else v->irq_pen = ss_get_bool(r);
+	} else {
+		v->irq_pen = (v->registers[13] & v->registers[14]) != 0;
+	}
 	if (r) v->consumed = 0;
 }
 
 void
 via_state_save(ss_writer *w)
 {
-	ss_begin(w, "VIA ", 5);
-	via_unit_io(&via[0], w, NULL, 5);
-	via_unit_io(&via[1], w, NULL, 5);
+	ss_begin(w, "VIA ", 6);
+	via_unit_io(&via[0], w, NULL, 6);
+	via_unit_io(&via[1], w, NULL, 6);
 	ss_end(w);
 }
 

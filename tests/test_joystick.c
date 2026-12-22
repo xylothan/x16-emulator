@@ -8,17 +8,13 @@
 
 #include <string.h>
 
-// Reading a port means latching, then clocking bits out one at a time. The
-// latch emits bit 0 itself, so the loop starts at 1. Joystick_data is cleared
-// first because the latch path ORs into it without clearing, exactly as it does
-// when the VIA drives the line.
+// Latch, then a rising clock edge per bit. Bit 0 is on DATA from the latch.
 static uint16_t
 read_slot(int slot, int bits)
 {
 	const uint8_t slot_bit = 0x80 >> slot;
 	uint16_t      out      = 0;
 
-	Joystick_data = 0;
 	joystick_set_latch(true);
 	if (Joystick_data & slot_bit) {
 		out |= 1;
@@ -116,7 +112,6 @@ test_a_driven_port_runs_out(void)
 	// Driven port: 16-bit shift register, then 0 from clock 17, the presence signal.
 	joystick_set_virtual(0, 0xFFFF);
 
-	Joystick_data = 0;
 	joystick_set_latch(true);
 	joystick_set_latch(false);
 	for (int i = 1; i < 16; ++i) {
@@ -127,6 +122,52 @@ test_a_driven_port_runs_out(void)
 	joystick_set_clock(false);
 	joystick_set_clock(true);
 	check(!(Joystick_data & 0x80), "a driven port reads 0 once its sixteen bits run out");
+}
+
+// CD4021B: the register shifts on the clock's rising edge (hwtest HW7E S4).
+static void
+test_only_a_rising_edge_shifts(void)
+{
+	reset_joysticks();
+	joystick_set_virtual(0, (uint16_t)~JOY_BIT_X);
+
+	joystick_set_clock(true);
+	joystick_set_latch(true);
+	joystick_set_latch(false);
+	joystick_set_clock(false);
+	joystick_set_clock(true);
+	check(!(Joystick_data & 0x80), "one edge: bit 1");
+	joystick_set_clock(true);
+	joystick_set_clock(true);
+	check(!(Joystick_data & 0x80), "writes at clock high: still bit 1");
+	joystick_set_clock(false);
+	check(!(Joystick_data & 0x80), "the falling edge: still bit 1");
+	joystick_set_clock(true);
+	check(Joystick_data & 0x80, "the next rising edge: bit 2");
+}
+
+// CD4021B: P/S high loads the register, so a latch mid-read starts from bit 0
+// again and clocks while latched do not shift (hwtest HW7E S2, S3).
+static void
+test_a_latch_reloads_the_register(void)
+{
+	reset_joysticks();
+	joystick_set_virtual(0, (uint16_t)~JOY_BIT_A);
+
+	read_slot(0, 8);
+	check_eq(read_slot(0, 16), (uint16_t)(~JOY_BIT_A | 0xF000), "relatched: bit 0 again first");
+
+	joystick_set_clock(true);
+	joystick_set_latch(true);
+	for (int i = 0; i < 4; ++i) {
+		joystick_set_clock(false);
+		joystick_set_clock(true);
+	}
+	check(!(Joystick_data & 0x80), "clocked while latched: still bit 0");
+	joystick_set_latch(false);
+	joystick_set_clock(false);
+	joystick_set_clock(true);
+	check(Joystick_data & 0x80, "latch low, one edge: bit 1");
 }
 
 static void
@@ -210,6 +251,8 @@ main(void)
 	test_each_port_is_independent();
 	test_a_port_with_no_source_reads_released();
 	test_a_driven_port_runs_out();
+	test_only_a_rising_edge_shifts();
+	test_a_latch_reloads_the_register();
 	test_releasing_hands_the_port_back();
 	test_holding_persists_across_reads();
 	test_driving_a_port_enables_it();

@@ -27,6 +27,7 @@ typedef struct {
 	bool    ss;            // slave-select (chip-select) asserted
 	bool    busy;          // transfer currently in flight
 	bool    autotx;        // auto-transmit mode active
+	bool    slow;          // slow SCK (CTRL bit 1)
 	uint8_t sending_byte;  // byte currently being clocked out
 	uint8_t received_byte; // last byte received from card
 	float   outcounter;    // clock-cycle progress toward transfer completion

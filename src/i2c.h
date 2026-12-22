@@ -25,6 +25,8 @@ extern i2c_port_t i2c_port;
 
 void i2c_reset_state();
 void i2c_step();
+// SCL held low by the SMC at the access in progress.
+bool i2c_scl_held(void);
 
 void i2c_kbd_buffer_add(uint8_t value);
 uint8_t i2c_kbd_buffer_next();

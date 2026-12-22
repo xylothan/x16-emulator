@@ -136,6 +136,8 @@ keynum_from_SDL_Scancode(SDL_Scancode scancode)
 			return 79;
 		case SDL_SCANCODE_INSERT:
 			return 75;
+		case SDL_SCANCODE_PRINTSCREEN: // x16-smc ps2.h: E0 7C
+			return 124;
 		case SDL_SCANCODE_HOME:
 			return 80;
 		case SDL_SCANCODE_END:
@@ -255,6 +257,9 @@ handle_keyboard(bool down, SDL_Keycode sym, SDL_Scancode scancode)
 			printf("UP   0x%02X\n", scancode);
 			fflush(stdout);
 		}
+		// x16-smc ps2.h: Pause has a make sequence only, so 126 has no break
+		// code (hwtest HW7E $E7).
+		if (keynum == 126) return;
 
 		keynum = keynum | 0b10000000;
 		if (keynum & EXTENDED_FLAG) {

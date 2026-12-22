@@ -91,14 +91,6 @@ MUTATIONS = [
         "caught_by": ["ym_accuracy"],
     },
     {
-        "name": "YM2151 LOAD is taken on any cycle",
-        "file": "src/ymglue.cpp",
-        "find": "if (cycle == 1) a_load = a_load_reg;",
-        "into": "a_load = a_load_reg;",
-        "count": 1,
-        "caught_by": ["ym_accuracy"],
-    },
-    {
         "name": "YM2151 timer flag set without IRQEN",
         "file": "src/ymglue.cpp",
         "find": "a_flag = !a_reset && (a_flag || (a_irqen && a_of));",
@@ -916,6 +908,40 @@ MUTATIONS = [
         "caught_by": ["audio_catch_up"],
     },
     {
+        "name": "VERA mixed at the developer board's double level",
+        "file": "src/audio.c",
+        # hwtest HW9 PCM volume 14 and 15.
+        "find": "*out_l = (vera_out_l >> 14)",
+        "into": "*out_l = (vera_out_l >> 13)",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "YM mixed at the developer board's level",
+        "file": "src/audio.c",
+        # hwtest HW9 YM sections.
+        "find": "#define YM_MIX 21529",
+        "into": "#define YM_MIX 32768",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "YM 1 dB off the hardware's level",
+        "file": "src/audio.c",
+        "find": "#define YM_MIX 21529",
+        "into": "#define YM_MIX 24156",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
+        "name": "MIDI synth left at four times VERA",
+        "file": "src/audio.c",
+        "find": "ym_mix(ym_out_l) + (fs_out_l >> 13)",
+        "into": "ym_mix(ym_out_l) + (fs_out_l >> 12)",
+        "count": 1,
+        "caught_by": ["audio_mix"],
+    },
+    {
         "name": "YM2151 an operator reads a channel register latched at its own cycle",
         "file": "src/extern/ymfm/src/ymfm_opm.h",
         "find": "choffs + 8 * scan < cycle",
@@ -984,6 +1010,15 @@ MUTATIONS = [
         "file": "src/extern/ymfm/src/ymfm_opm.cpp",
         "find": "cache.block_freq = ch_block_freq_at(choffs, opoffs);",
         "into": "cache.block_freq = ch_block_freq(choffs);",
+        "count": 1,
+        "caught_by": ["ym_accuracy"],
+    },
+    {
+        "name": "Timer A latches LOAD at cycle 1",
+        "file": "src/ymglue.cpp",
+        # hwtest HW6 records $62, $64 and $65.
+        "find": "\t\ta_load = a_load_reg;\n\t\ta_inc",
+        "into": "\t\tif (cycle == 1) a_load = a_load_reg;\n\t\ta_inc",
         "count": 1,
         "caught_by": ["ym_accuracy"],
     },

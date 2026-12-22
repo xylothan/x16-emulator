@@ -19,6 +19,7 @@ void via1_step(unsigned clocks);
 void via1_catch_up(unsigned offset);
 void via1_pb6_update();
 bool via1_irq();
+bool via1_irq_line(unsigned clocks);
 
 void via2_init();
 uint8_t via2_read(uint8_t reg, bool debug);

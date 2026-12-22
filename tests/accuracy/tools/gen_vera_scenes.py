@@ -95,11 +95,11 @@ def build_ops(seed, c):
         mw = l.get("mw", r.randrange(4)) if not bm else 0
         mh = l.get("mh", r.randrange(4)) if not bm else 0
         w(base, (mh << 6) | (mw << 4) | (l.get("t256", 0) << 3) | (bm << 2) | depth)
-        w(base + 1, r.getrandbits(8))
+        w(base + 1, l.get("map", r.getrandbits(8)))
         if bm:
-            w(base + 2, (r.randrange(64) << 2) | l.get("wide", 0))
+            w(base + 2, (l.get("tile", r.randrange(64)) << 2) | l.get("wide", 0))
         else:
-            w(base + 2, (r.randrange(64) << 2) | (l.get("th", r.getrandbits(1)) << 1)
+            w(base + 2, (l.get("tile", r.randrange(64)) << 2) | (l.get("th", r.getrandbits(1)) << 1)
               | l.get("tw", r.getrandbits(1)))
         hs = r.getrandbits(12) if l.get("scroll") else 0
         vs = r.getrandbits(12) if l.get("scroll") else 0
@@ -227,7 +227,40 @@ def scenes():
     dense = port_scene(0, 0, 0x00)
     dense["mid"] = dense["mid"][:3] + [(y, x, 0, 0x00) for y in range(99, 140) for x in range(3, 800, 10)]
     s["port_layers_dense"] = dict(dense, l0=dict(depth=3, scroll=1), l1=dict(bitmap=1, depth=3))
+    text = dict(depth=0, tw=0, th=0, mw=2, mh=0)
+    tiles8 = dict(depth=3, tw=0, th=0, mw=1, mh=0)
+    s["layers_1bpp_under_8bpp"] = dict(l0=text, l1=tiles8)
+    # DATA0 writes 25 and 41 dots apart, to one address, under one 8bpp layer.
+    s["port_layer_late"] = dict(l1=tiles8, hs=0x40, vs=0x40, border=0,
+                                mid=point_at(98, 0x1F800, 0) + [(y, x, 3, 0x5A) for y, x in spaced(99, 180, (25, 41))])
+    # VRAM the line under construction reads, written while it is read.
+    s["mid_map_data"] = dict(l0=dict(depth=2, tw=0, th=0, mw=0, mh=0, map=0x40, tile=0), border=0,
+                             mid=fetched_writes(lambda y: 0x08000 + ((y + 1) >> 3) * 64))
+    s["mid_bitmap_data"] = dict(l0=dict(bitmap=1, depth=3, tile=0), border=0,
+                                mid=fetched_writes(lambda y: (y + 1) * 320))
     return s
+
+
+def point_at(y, addr, inc, x=60):
+    return [(y, x, 0, addr & 255), (y, x + 20, 1, addr >> 8 & 255), (y, x + 40, 2, inc << 4 | addr >> 16)]
+
+
+def spaced(y0, y1, gaps):
+    out, dot, k = [], 0, 0
+    while dot < (y1 - y0) * LINE:
+        out.append((y0 + dot // LINE, dot % LINE))
+        dot += gaps[k % len(gaps)]
+        k += 1
+    return out
+
+
+def fetched_writes(row_at):
+    out = []
+    for y in range(100, 164):
+        out += point_at(y, row_at(y) + (y * 5) % 24, 1, 10 + (y * 7) % 200)
+        x0 = 80 + (y * 7) % 200
+        out += [(y, x0 + 20 * k, 3, (y * 31 + k * 37 + 5) & 255) for k in range(24)]
+    return out
 
 
 def port_scene(x0, reg, val):

@@ -918,6 +918,10 @@ x16_add_test(sdcard_spi NEEDS_SDL
     SOURCES tests/test_sdcard_spi.c tests/support/sdcard_fixture.c tests/support/harness.c
             src/sdcard.c src/sdcard_fat.c)
 
+# VERA's SPI controller, with the SD card stubbed.
+x16_add_test(vera_spi NEEDS_SDL
+    SOURCES tests/test_vera_spi.c tests/support/harness.c src/vera_spi.c)
+
 # Where screenshots, dumps and profile exports go: libc only.
 x16_add_test(export_paths
     SOURCES tests/test_export_paths.c tests/support/harness.c src/export_paths.c)
@@ -925,6 +929,10 @@ x16_add_test(export_paths
 # The host key's bookkeeping: no SDL, nothing else.
 x16_add_test(hostkey
     SOURCES tests/test_hostkey.c tests/support/harness.c src/hostkey.c)
+
+# The key codes a key's press and release queue for the SMC.
+x16_add_test(keyboard_codes NEEDS_SDL
+    SOURCES tests/test_keyboard_codes.c tests/support/harness.c src/keyboard.c)
 
 # The sound chips' register decoding is pure.
 x16_add_test(audio_decode
@@ -1130,6 +1138,19 @@ if(TARGET audio_catch_up_test)
     endif()
 endif()
 
+# The output mix against the X16's line out.
+x16_add_test(audio_mix NEEDS_SDL
+    SOURCES tests/test_audio_mix.c tests/support/harness.c)
+
+if(TARGET audio_mix_test)
+    if(TARGET SDL2::SDL2)
+        target_link_libraries(audio_mix_test PRIVATE SDL2::SDL2)
+    endif()
+    if(NOT MSVC)
+        target_link_libraries(audio_mix_test PRIVATE m)
+    endif()
+endif()
+
 # VERA stepped up to an access within an instruction, then the rest after it.
 x16_add_test(vera_catch_up NEEDS_SDL
     SOURCES tests/test_vera_catch_up.c tests/support/video_fixture.c tests/support/harness.c
@@ -1250,6 +1271,11 @@ x16_add_test(via_timers NEEDS_SDL
     SOURCES tests/test_via_timers.c tests/support/via_fixture.c tests/support/harness.c
             src/via.c)
 
+# VIA 1 port A as the I2C bus: the SMC's hold on SCL, and when a write lands.
+x16_add_test(via_ports NEEDS_SDL
+    SOURCES tests/test_via_ports.c tests/support/via_fixture.c tests/support/harness.c
+            src/via.c)
+
 # VIA bus vectors from m6522.vhd, checked against the W65C22S timing figures.
 x16_add_test(via_accuracy NEEDS_SDL
     SOURCES tests/accuracy/via_accuracy.c tests/support/via_fixture.c src/via.c)
@@ -1293,10 +1319,23 @@ x16_add_test(debugon_contract NEEDS_SDL NEEDS_CPU_TABLES
             src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
             src/io_trace.c src/perf_budget.c)
 
+# Open bus: the I/O page's undriven addresses read the last data-bus value.
+x16_add_test(open_bus NEEDS_SDL NEEDS_CPU_TABLES
+    SOURCES tests/test_open_bus.c tests/support/fake_devices.c
+            tests/support/harness.c
+            src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
+            src/io_trace.c src/perf_budget.c)
+
 # RAM and ROM banking: the registers at $0000 and $0001 and the windows they
 # steer. Same real memory.c and fake devices as the debugOn tests.
 x16_add_test(memory_banking NEEDS_SDL NEEDS_CPU_TABLES
     SOURCES tests/test_memory_banking.c tests/support/fake_devices.c
+            tests/support/harness.c
+            src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
+            src/io_trace.c src/perf_budget.c)
+
+x16_add_test(cpu_irq_poll NEEDS_SDL NEEDS_CPU_TABLES
+    SOURCES tests/accuracy/cpu_irq_poll.c tests/support/fake_devices.c
             tests/support/harness.c
             src/memory.c src/debug_core.c src/cpu/fake6502.c src/cpu/irq_ctx.c
             src/io_trace.c src/perf_budget.c)

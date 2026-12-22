@@ -135,6 +135,84 @@ MUTATIONS = [
         "caught_by": ["via_accuracy"],
     },
     {
+        "name": "VIA 1 reads SCL without the SMC's hold",
+        "file": "src/via.c",
+        # smc_wire.cpp: the USI drives SCL low; hwtest HW7B-HW7D.
+        "find": "(~via[0].registers[3] & (i2c_scl_held() ? 0 : I2C_CLK_MASK))",
+        "into": "(~via[0].registers[3] & I2C_CLK_MASK)",
+        "count": 1,
+        "caught_by": ["via_ports"],
+    },
+    {
+        "name": "a write to port A reaches the I2C bus at the instruction's end",
+        "file": "src/via.c",
+        "find": "\t\ti2c_step();     // the edge at the cycle of this write\n",
+        "into": "",
+        "count": 1,
+        "caught_by": ["via_ports"],
+    },
+    {
+        "name": "the SMC holds SCL for no other device's address",
+        "file": "src/i2c.c",
+        # smc_wire.cpp ISR(USI_OVF_vect) VERIFY_ADDRESS; hwtest HW7C, HW7D.
+        "find": "\t\t\t\tusi_hold(HOLD_OTHER_ADDRESS);\n",
+        "into": "",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "the SMC's empty reply takes the time of one with a byte",
+        "file": "src/i2c.c",
+        # hwtest HW7C, HW7D: 84 against 75.
+        "find": "usi_hold(HOLD_READ_ADDRESS_EMPTY);",
+        "into": "usi_hold(HOLD_READ_ADDRESS);",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "a STOP drops the SMC's received bytes",
+        "file": "src/i2c.c",
+        # smc_wire.cpp: receiveHandler() in ISR(USI_START_vect); hwtest HW7D.
+        "find": "\tend_transaction();\n\tusi = USI_LISTEN;",
+        "into": "\tend_transaction();\n\tusi = USI_LISTEN;\n\tusi_wrote = false;",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "the SMC holds SCL after an address alone",
+        "file": "src/i2c.c",
+        # smc_wire.cpp: buflen > 0 for receiveHandler().
+        "find": "\t\t\tusi_hold(HOLD_BYTE_IN);\n\t\t\tusi_wrote = true;",
+        "into": "\t\t\tusi_hold(HOLD_BYTE_IN);",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "the SMC's USI keeps counting after another device's address",
+        "file": "src/i2c.c",
+        # smc_wire.cpp: VERIFY_ADDRESS mismatch goes to I2C_LISTEN.
+        "find": "\t\t\t\tusi_hold(HOLD_OTHER_ADDRESS);\n\t\t\t\tusi = USI_LISTEN;",
+        "into": "\t\t\t\tusi_hold(HOLD_OTHER_ADDRESS);\n\t\t\t\tusi_count_to(USI_ACK_IN, 1);",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "an old SMC hold comes back as the cycle counter wraps",
+        "file": "src/i2c.c",
+        "find": "left != 0 && left <= HOLD_READ_ADDRESS_EMPTY;",
+        "into": "(int32_t)left > 0;",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
+        "name": "the SMC's hold ends a cycle late",
+        "file": "src/i2c.c",
+        "find": "\tscl_hold_until = bus_cycle() + cycles;",
+        "into": "\tscl_hold_until = bus_cycle() + cycles + 1;",
+        "count": 1,
+        "caught_by": ["i2c_targets"],
+    },
+    {
         "name": "I2C STOP is only seen one bit into a byte",
         "file": "src/i2c.c",
         # DS20005010J 4.1.1.3: SDA rising while SCL is high, at any point.
@@ -147,8 +225,8 @@ MUTATIONS = [
         "name": "I2C repeated START is ignored",
         "file": "src/i2c.c",
         # DS20005010J 4.1.1.2, 6.1.4.
-        "find": "\tend_transaction();\n\tbus = BUS_RX;",
-        "into": "\tif (bus != BUS_IDLE && bus != BUS_IGNORE) return;\n\tend_transaction();\n\tbus = BUS_RX;",
+        "find": "\tend_transaction();\n\tusi = USI_START;",
+        "into": "\tif (bus != BUS_IDLE && bus != BUS_IGNORE) return;\n\tend_transaction();\n\tusi = USI_START;",
         "count": 1,
         "caught_by": ["i2c_targets"],
     },
@@ -676,5 +754,23 @@ MUTATIONS = [
         "into": "\t\t(void)ss_get_u8(r);\n\t\twrite_state = WRITE_NONE;",
         "count": 1,
         "caught_by": ["sdcard_spi"],
+    },
+    {
+        "name": "VIA1's IRQ line is sampled at the step's end",
+        "file": "src/via.c",
+        # hwtest HW1 records $44 and $45: T1's interrupt is taken two cycles later.
+        "find": "\t\tvia_catch_up(v, clocks - 2);\n\t\tline = via1_irq();",
+        "into": "\t\tvia_catch_up(v, clocks);\n\t\tline = via1_irq();",
+        "count": 1,
+        "caught_by": ["via_irq"],
+    },
+    {
+        "name": "SPI ignores a write with nothing selected",
+        "file": "src/vera_spi.c",
+        # VERA top.v:459-460; hwtest HW0B record $34.
+        "find": "\t\t\tif (!busy) {\n\t\t\t\tsending_byte = value;",
+        "into": "\t\t\tif (ss && !busy) {\n\t\t\t\tsending_byte = value;",
+        "count": 1,
+        "caught_by": ["vera_spi"],
     },
 ]

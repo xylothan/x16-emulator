@@ -2,6 +2,10 @@
 //
 //     cc -O2 -I<nuked-opm> -o tb_opm tb_opm.c <nuked-opm>/opm.c
 //     tb_opm < script
+//     tb_opm stock < script
+//
+// Timer A takes LOAD as written, as on an X16 (README). With `stock` it takes
+// it at cycle 1, as Nuked-OPM has it.
 //
 // T counts OPM_Clock calls (2 phiM, 32 per sample) since IC was released.
 // Script lines, in T order:
@@ -29,6 +33,7 @@
 #include "opm.h"
 
 static opm_t chip;
+static int stock;
 static long now;
 static long watch_end = -1;
 static int watch_s, watch_i;
@@ -58,6 +63,9 @@ static void run_to(long t)
 {
 	int32_t dac[2];
 	while (now < t) {
+		if (!stock && chip.write_d_en && chip.mode_address == 0x14) {
+			chip.timer_a_load = chip.write_data & 1; // this clock writes $14
+		}
 		OPM_Clock(&chip, dac, NULL, NULL, NULL);
 		const long n = now / 32 - OUT_LAG;
 		if ((now & 31) == 31 && n >= 0 && n < MAX_SAMPLES) {
@@ -140,9 +148,10 @@ static int held(int a, int *mask)
 	return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	char line[128];
+	stock = argc > 1 && strcmp(argv[1], "stock") == 0;
 	OPM_Reset(&chip, 0);
 	OPM_Reset(&pg, 0);
 	now = 0;

@@ -116,6 +116,7 @@ static bool     Joystick_virtual_enabled[NUM_JOYSTICKS] = {false, false, false, 
 static uint16_t Joystick_slot_shift[NUM_JOYSTICKS] = {0xffff, 0xffff, 0xffff, 0xffff};
 
 static bool Joystick_latch = false;
+static bool Joystick_clock = true;
 uint8_t Joystick_data  = 0;
 
 // During an input replay, what the host controllers were doing when recorded.
@@ -322,16 +323,24 @@ joystick_button_up(int instance_id, uint8_t button)
 	joystick_log_host_state(false);
 }
 
+// A pad's 4021s put the register's last stage on DATA at all times.
 static void
-do_shift()
+update_data(void)
 {
+	Joystick_data = 0;
 	for (int i = 0; i < NUM_JOYSTICKS; ++i) {
-		if (slot_has_source(i)) {
-			Joystick_data |= ((Joystick_slot_shift[i] & 1) ? (0x80 >> i) : 0);
-			Joystick_slot_shift[i] >>= 1;
-		} else {
+		if (!slot_has_source(i) || (Joystick_slot_shift[i] & 1)) {
 			Joystick_data |= 0x80 >> i;
 		}
+	}
+}
+
+// CD4021B: P/S high loads the buttons, whatever the clock does.
+static void
+load_buttons(void)
+{
+	for (int i = 0; i < NUM_JOYSTICKS; ++i) {
+		Joystick_slot_shift[i] = slot_button_mask(i) | 0xF000;
 	}
 }
 
@@ -340,10 +349,7 @@ joystick_set_latch(bool value)
 {
 	Joystick_latch = value;
 	if (value) {
-		for (int i = 0; i < NUM_JOYSTICKS; ++i) {
-			Joystick_slot_shift[i] = slot_button_mask(i) | 0xF000;
-		}
-		do_shift();
+		load_buttons();
 		if (io_trace_wants(IO_DEV_JOYSTICK)) {
 			// Initialised because no slot is enabled unless -joy1..-joy4 was
 			// passed, which is the default. The loop then writes nothing and
@@ -357,15 +363,25 @@ joystick_set_latch(bool value)
 			io_trace_event(IO_DEV_JOYSTICK, "latch%s", buf);
 		}
 	}
+	update_data();
 }
 
+// CD4021B: with P/S low the register shifts on the clock's rising edge only,
+// a 0 coming in behind (hwtest HW7E S4: writes that leave the clock high do
+// not shift).
 void
 joystick_set_clock(bool value)
 {
-	if (!Joystick_latch && value) {
-		Joystick_data = 0;
-		do_shift();
+	const bool rising = value && !Joystick_clock;
+	Joystick_clock    = value;
+	if (Joystick_latch) {
+		load_buttons();
+	} else if (rising) {
+		for (int i = 0; i < NUM_JOYSTICKS; ++i) {
+			Joystick_slot_shift[i] >>= 1;
+		}
 	}
+	update_data();
 }
 
 // ─── Virtual joysticks ───────────────────────────────────────────────────────
@@ -444,7 +460,7 @@ joystick_debug_get_state(joystick_debug_state_t *out)
 void
 joystick_state_save(ss_writer *w)
 {
-	ss_begin(w, "JOY ", 1);
+	ss_begin(w, "JOY ", 2);
 	for (int i = 0; i < NUM_JOYSTICKS; i++) {
 		ss_put_u16(w, Joystick_virtual_mask[i]);
 		ss_put_bool(w, Joystick_virtual_enabled[i]);
@@ -452,13 +468,14 @@ joystick_state_save(ss_writer *w)
 	}
 	ss_put_bool(w, Joystick_latch);
 	ss_put_u8(w, Joystick_data);
+	ss_put_bool(w, Joystick_clock);
 	ss_end(w);
 }
 
 void
 joystick_state_load(ss_reader *r)
 {
-	ss_open(r, "JOY ");
+	const int version = ss_open(r, "JOY ");
 	for (int i = 0; i < NUM_JOYSTICKS; i++) {
 		Joystick_virtual_mask[i]    = ss_get_u16(r);
 		Joystick_virtual_enabled[i] = ss_get_bool(r);
@@ -466,5 +483,15 @@ joystick_state_load(ss_reader *r)
 	}
 	Joystick_latch = ss_get_bool(r);
 	Joystick_data  = ss_get_u8(r);
+	if (version >= 2) {
+		Joystick_clock = ss_get_bool(r);
+	} else {
+		// Version 1 kept the bit on DATA outside the register.
+		for (int i = 0; i < NUM_JOYSTICKS; i++) {
+			const uint16_t out = (Joystick_data & (0x80 >> i)) ? 1 : 0;
+			Joystick_slot_shift[i] = (uint16_t)(Joystick_slot_shift[i] << 1 | out);
+		}
+		Joystick_clock = true;
+	}
 	ss_close(r);
 }

@@ -158,7 +158,7 @@ static void absx() { //absolute,X
     if (index_16bit() || startpage != (ea & 0xFFFF00)) {
         penaltyaddr = 1;
     }
-    index_dummy(startpage, (uint16_t)(regs.pc + 1));
+    index_dummy(startpage, (uint16_t)(regs.pc + 1), true);
 
     regs.pc += 2;
 }
@@ -187,7 +187,7 @@ static void absy() { //absolute,Y
     if (index_16bit() || startpage != (ea & 0xFFFF00)) {
         penaltyaddr = 1;
     }
-    index_dummy(startpage, (uint16_t)(regs.pc + 1));
+    index_dummy(startpage, (uint16_t)(regs.pc + 1), true);
 
     regs.pc += 2;
 }
@@ -264,7 +264,9 @@ static void indy() { // (indirect),Y
     if (index_16bit() || startpage != (ea & 0xFFFF00)) {
         penaltyaddr = 1;
     }
-    index_dummy(startpage, (uint16_t)(regs.pc - 1));
+    // The 65C02 re-reads the pointer's high byte (on the X16, measured: open
+    // bus after LDA (zp),Y through $9EFF with Y=$61 reads $9E).
+    index_dummy(startpage, (uint16_t)direct_page_add(eahelp + 1), false);
 }
 
 static void indly() { // [dp],Y

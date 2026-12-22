@@ -318,6 +318,16 @@ audio_step(int cpu_clocks)
 	}
 }
 
+// The YM against PSG and PCM at 1, in 1/65536: 0.657 / 2.
+#define YM_MIX 21529
+
+// A filtered YM sample (Q15) at its level in the mix.
+static inline int32_t
+ym_mix(int32_t ym_q15)
+{
+	return (int32_t)(((int64_t)ym_q15 * YM_MIX) >> 31);
+}
+
 // One output sample from the sources at the current read positions, given which
 // PSG and YM buffers to hear.
 static inline void
@@ -391,11 +401,12 @@ mix_at_read_pos(const int16_t *psg, const int16_t *ym, int32_t *out_l, int32_t *
 		fs_out_l += samp[6] * filter[511 - filter_idx];
 		fs_out_r += samp[7] * filter[511 - filter_idx];
 	}
-	// VERA+YM mixing is according to the Developer Board
-	// Loudest single PSG channel is 1/8 times the max output
-	// mix = (psg + pcm) * 2 + ym + fs * 4
-	*out_l = (vera_out_l >> 13) + (ym_out_l >> 15) + (fs_out_l >> 12);
-	*out_r = (vera_out_r >> 13) + (ym_out_r >> 15) + (fs_out_r >> 12);
+	// The levels of the X16's line out (hwtest HW9): full-scale PCM at volume
+	// 15 fills the output without the limiter, and the YM is 0.657 of the
+	// developer board's level against VERA.
+	// mix = psg + pcm + ym * YM_MIX + fs * 2
+	*out_l = (vera_out_l >> 14) + ym_mix(ym_out_l) + (fs_out_l >> 13);
+	*out_r = (vera_out_r >> 14) + ym_mix(ym_out_r) + (fs_out_r >> 13);
 }
 
 // A muted mix through the machine's limiter gain. Muting a voice can raise the

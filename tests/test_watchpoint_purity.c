@@ -121,12 +121,12 @@ test_watching_costs_no_cycles(void)
 
 	// And on a slow I/O address, where a store does cost cycles.
 	setup();
-	write6502(0x9FA0, 0, 0x55);
+	write6502(0x9F41, 0, 0x55);
 	uint32_t io_plain = clockticks6502;
 
 	setup();
-	debug_wp_add_for(0x9FA0, 1, DEBUG_BANK_ANY, DEBUG_OWNER_CLI);
-	write6502(0x9FA0, 0, 0x55);
+	debug_wp_add_for(0x9F41, 1, DEBUG_BANK_ANY, DEBUG_OWNER_CLI);
+	write6502(0x9F41, 0, 0x55);
 	check_eq(clockticks6502, io_plain, "and a watched slow-I/O store costs the same");
 }
 

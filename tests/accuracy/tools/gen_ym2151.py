@@ -3,7 +3,8 @@
 
     gen_ym2151.py TB_OPM OUT_DIR --commit SHA
 
-TB_OPM is tb_opm.c built against Nuked-OPM at commit SHA.
+TB_OPM is tb_opm.c built against Nuked-OPM at commit SHA. A vector that differs
+from what Nuked-OPM alone gives is marked `+x16-timer-a-load` (README).
 """
 
 import argparse
@@ -1100,9 +1101,11 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     for name, make in SCRIPTS.items():
-        out = subprocess.run([a.tb], input=make().text(), capture_output=True, text=True, check=True).stdout
+        script = make().text()
+        out, stock = (subprocess.run([a.tb] + args, input=script, capture_output=True, text=True, check=True).stdout
+                      for args in ([], ["stock"]))
         with open(os.path.join(a.out, "ym_%s.vec" % name), "w", newline="\n") as f:
-            f.write("oracle nuked-opm %s\n" % a.commit)
+            f.write("oracle nuked-opm %s%s\n" % (a.commit, "" if out == stock else " +x16-timer-a-load"))
             f.write(out)
     with open(os.path.join(a.out, "MANIFEST"), "w", newline="\n") as f:
         f.write("".join("ym_%s.vec\n" % n for n in SCRIPTS))

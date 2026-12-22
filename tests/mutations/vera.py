@@ -645,8 +645,8 @@ MUTATIONS = [
     {
         "name": "VERA keeps caught-up cycles across a reset",
         "file": "src/video.c",
-        "find": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tstep_consumed = 0;\n\tstep_consumed_frame = false;\n\n\t// init I/O registers",
-        "into": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\n\t// init I/O registers",
+        "find": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tstep_consumed = 0;\n\tstep_consumed_frame = false;\n\tirq_pen = false;",
+        "into": "\tmemset(line_state_valid, 0, sizeof(line_state_valid));\n\tirq_pen = false;",
         "count": 1,
         "caught_by": ["vera_catch_up"],
     },
@@ -717,8 +717,8 @@ MUTATIONS = [
         "name": "VERA port clocks carry into the next line",
         "file": "src/video.c",
         # vram_if.v:124-138
-        "find": "\tsprite_log_n   = 0;\n\tport_bus_clear();\n}",
-        "into": "\tsprite_log_n   = 0;\n}",
+        "find": "\tvram_log_n     = 0;\n\tport_bus_clear();\n}",
+        "into": "\tvram_log_n     = 0;\n}",
         "count": 1,
         "caught_by": ["vera_accuracy", "vera_port_bus"],
     },
@@ -744,8 +744,8 @@ MUTATIONS = [
         "name": "VERA layers render untimed under port accesses",
         "file": "src/video.c",
         # vram_if.v:124-138
-        "find": "(layers_written || layer_bus_cpu_late() || layer_fsm_unfinished(&layer_fsm[0]) ||",
-        "into": "(layers_written || (false && layer_bus_cpu_late()) || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "find": "(layers_written || layer_bus_late() || vram_log_matters(dc_video) || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "into": "(layers_written || (false && layer_bus_late()) || vram_log_matters(dc_video) || layer_fsm_unfinished(&layer_fsm[0]) ||",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -766,5 +766,131 @@ MUTATIONS = [
         "into": "note_port_bus(0, 2);\n\t\t\t\tuint8_t mask",
         "count": 1,
         "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA layers late on their own render untimed",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "layer_bus_settle >= VGA_SCAN_WIDTH - 1 || layer_stale",
+        "into": "layer_stale",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA layers ignore mid-line VRAM writes",
+        "file": "src/video.c",
+        # vram_if.v:124-146
+        "find": "layer_bus_late() || vram_log_matters(dc_video) ||",
+        "into": "layer_bus_late() || (false && vram_log_matters(dc_video)) ||",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA mid-line VRAM writes land a clock early",
+        "file": "src/video.c",
+        # vram_if.v:124-146; the CPU holds the bus on that clock, so no picture shows it
+        "find": "vram_log[k].dot >= c)",
+        "into": "vram_log[k].dot > c)",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA debugger writes are logged as the CPU's",
+        "file": "src/video.c",
+        # addr_data.v:658-690
+        "find": "debug_port_write || vram_log_n == VRAM_LOG_MAX",
+        "into": "vram_log_n == VRAM_LOG_MAX",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA port clocks before render_start are dropped",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "\t\tif (c < VGA_SCAN_WIDTH) {\n\t\t\tport_bus[c]",
+        "into": "\t\tif (c >= 0 && c < VGA_SCAN_WIDTH) {\n\t\t\tport_bus[c]",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA clock drift runs backwards",
+        "file": "src/video.c",
+        # hwtest HW0C
+        "find": "return width * clock_drift_ppm * 1e-6f;",
+        "into": "return -width * clock_drift_ppm * 1e-6f;",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA SCANLINE never reads torn",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "late |= 1 << b;",
+        "into": "late |= 0;",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA SCANLINE bits rise as late as they fall",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "if (ns < ((now >> b) & 1 ? rise_ns[b] : fall_ns[b])) {",
+        "into": "if (ns < (true ? fall_ns[b] : rise_ns[b])) {",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA SCANLINE tears for the debugger",
+        "file": "src/video.c",
+        # top.v:180, 240; hwtest HW0B
+        "find": "return debugOn || ntsc_mode ? scanline & 0xFF : scanline_on_bus();",
+        "into": "return ntsc_mode ? scanline & 0xFF : scanline_on_bus();",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA's IRQ line is sampled at the step's end",
+        "file": "src/video.c",
+        # hwtest HW5 records $80 and $81.
+        "find": "\t\tvideo_catch_up(clocks - 2);\n\t\tline = video_get_irq_out() || clocks - 2 < irq_hold;",
+        "into": "\t\tvideo_catch_up(clocks);\n\t\tline = video_get_irq_out() || clocks - 2 < irq_hold;",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line as the write lands",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "|| clocks - 2 < irq_hold;",
+        "into": ";",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line a cycle early",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "#define IRQ_RELEASE_CYCLES 3",
+        "into": "#define IRQ_RELEASE_CYCLES 2",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line a cycle late",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "#define IRQ_RELEASE_CYCLES 3",
+        "into": "#define IRQ_RELEASE_CYCLES 4",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "a debugger's write holds the IRQ line",
+        "file": "src/video.c",
+        # x16/writeMemory
+        "find": "was_out && !debug_port_write && ",
+        "into": "was_out && ",
+        "count": 1,
+        "caught_by": ["vera_irq"],
     },
 ]

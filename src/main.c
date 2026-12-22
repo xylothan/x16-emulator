@@ -16,6 +16,7 @@
 #include "export_paths.h"
 #include "compat.h"
 #include <limits.h>
+#include <math.h>
 #ifdef __MINGW32__
 #include <ctype.h>
 #endif
@@ -221,6 +222,7 @@ bool hidden_windows = false;
 bool fullscreen = false;
 bool testbench = false;
 bool enable_midline = false;
+float clock_drift_ppm = 0;
 bool ym2151_irq_support = true;
 char *cartridge_path = NULL;
 
@@ -937,6 +939,11 @@ usage()
 	printf("-hw-exact\n");
 	printf("\tEverything as on hardware that costs host CPU and is off by default:\n");
 	printf("\tfor now -midline-effects.\n");
+	printf("-clock-drift <ppm>\n");
+	printf("\tRun the CPU this many parts per million fast against VERA, whose\n");
+	printf("\tclock is a separate oscillator on hardware: about 8 on the board\n");
+	printf("\tmeasured. SCANLINE then reads torn now and then, as on hardware. The\n");
+	printf("\tdefault, 0, meets every frame at the same CPU cycle.\n");
 	printf("-disable-ym2151-irq\n");
 	printf("\tDisconnect the YM2151 IRQ from the emulated CPU, which hardware does\n");
 	printf("\tnot. Less host CPU: the YM2151 is otherwise rendered every instruction.\n");
@@ -1961,6 +1968,18 @@ main(int argc, char **argv)
 			argc--;
 			argv++;
 			enable_midline = true;
+		} else if (!strcmp(argv[0], "-clock-drift")){
+			argc--;
+			argv++;
+			char *end = NULL;
+			if (argc) {
+				clock_drift_ppm = strtof(argv[0], &end);
+			}
+			if (!argc || end == argv[0] || *end || !(fabsf(clock_drift_ppm) <= 1000)) {
+				usage();
+			}
+			argc--;
+			argv++;
 		} else if (!strcmp(argv[0], "-disable-ym2151-irq")){
 			argc--;
 			argv++;
@@ -3235,6 +3254,8 @@ emulator_step_during_move(void)
 		perf_budget_record(clocks, perf_pc, perf_pbank);
 		if (perf_hist_enabled)
 			perf_hist_step_(clocks, perf_pc, ph_ram, ph_rom, ph_op, regs.pc, cpu_irq_depth() > 0);
+		const bool via1_line = via1_irq_line(clocks);
+		const bool vera_line = video_irq_line(clocks);
 		via1_step(clocks);
 		vera_spi_step(MHZ, clocks);
 		if (has_serial) {
@@ -3254,7 +3275,7 @@ emulator_step_during_move(void)
 		if (ym2151_irq_support) {
 			audio_render();
 		}
-		if (video_get_irq_out() || via1_irq() || (has_via2 && via2_irq()) || (ym2151_irq_support && YM_irq()) || (has_midi_card && midi_serial_irq())) {
+		if (vera_line || via1_line || (has_via2 && via2_irq()) || (ym2151_irq_support && YM_irq()) || (has_midi_card && midi_serial_irq())) {
 			irq6502();
 		}
 		if (!emulator_post_step()) {
@@ -3486,6 +3507,8 @@ emulator_loop(void *param)
 		if (perf_hist_enabled)
 			perf_hist_step_(clocks, perf_pc, ph_ram, ph_rom, ph_op, regs.pc, cpu_irq_depth() > 0);
 		bool new_frame = false;
+		const bool via1_line = via1_irq_line(clocks);
+		const bool vera_line = video_irq_line(clocks);
 		via1_step(clocks);
 		vera_spi_step(MHZ, clocks);
 		if (has_serial) {
@@ -3564,7 +3587,7 @@ emulator_loop(void *param)
 			audio_render();
 		}
 
-		if (video_get_irq_out() || via1_irq() || (has_via2 && via2_irq()) || (ym2151_irq_support && YM_irq()) || (has_midi_card && midi_serial_irq())) {
+		if (vera_line || via1_line || (has_via2 && via2_irq()) || (ym2151_irq_support && YM_irq()) || (has_midi_card && midi_serial_irq())) {
 //			printf("IRQ!\n");
 			irq6502();
 		}

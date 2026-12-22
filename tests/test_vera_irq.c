@@ -428,6 +428,124 @@ test_the_nibble_cannot_raise_the_interrupt_line(void)
 	check(!video_get_irq_out(), "which no enable can turn into an interrupt");
 }
 
+// A line interrupt on line 4, from reset.
+static void
+arm_line_irq(void)
+{
+	video_reset();
+	video_write(VERA_IRQLINE, 4);
+	video_write(VERA_IEN, IRQ_LINE);
+}
+
+static void
+run_cycles(unsigned n)
+{
+	for (unsigned i = 0; i < n; i++) {
+		video_step(8.0f, 1.0f, false);
+	}
+}
+
+static unsigned
+cpu_cycles_to_line_irq(void)
+{
+	arm_line_irq();
+	unsigned k = 0;
+	while (!video_get_irq_out() && k < 10000) {
+		video_step(8.0f, 1.0f, false);
+		k++;
+	}
+	return k;
+}
+
+// The 65C02 decides in an instruction's penultimate cycle (hwtest HW5 records
+// $80 and $81).
+static void
+test_the_cpu_sees_the_line_two_cycles_after_it_asserts(void)
+{
+	const unsigned k = cpu_cycles_to_line_irq();
+	check(k > 0 && k < 10000, "the line interrupt asserts");
+
+	// A step starting 3 cycles before it asserts.
+	arm_line_irq();
+	run_cycles(k - 3);
+	check(!video_irq_line(4), "a step ending a cycle after it asserts does not see it");
+	video_step_rest(8.0f, 4);
+
+	arm_line_irq();
+	run_cycles(k - 3);
+	check(video_irq_line(5), "a step ending two cycles after does");
+	video_step_rest(8.0f, 5);
+
+	arm_line_irq();
+	unsigned first = 0;
+	for (unsigned i = 0; i < k + 4; i++) {
+		if (video_irq_line(1) && !first) {
+			first = i;
+		}
+		video_step_rest(8.0f, 1);
+	}
+	check_eq(first, k + 1, "one-cycle steps see it two cycles after it asserts");
+}
+
+// STA abs: the write is in the fourth cycle.
+static void
+store_step(uint8_t reg, uint8_t value)
+{
+	video_catch_up(3);
+	video_write(reg, value);
+	video_irq_line(4);
+	video_step_rest(8.0f, 4);
+}
+
+static void
+assert_line_irq(void)
+{
+	cpu_cycles_to_line_irq();
+	check(video_get_irq_out(), "the line interrupt is asserted");
+}
+
+// top.v:258-266 synchronises the write; hwtest HW13 records $DA and $DB.
+static void
+test_a_released_line_reads_asserted_for_a_wai_straight_after(void)
+{
+	assert_line_irq();
+	store_step(VERA_ISR, IRQ_LINE);
+	check(!video_get_irq_out(), "the store clears the status");
+	check(video_irq_line(3), "WAI straight after the store sees the line");
+	video_step_rest(8.0f, 3);
+	check(!video_irq_line(1), "and a wait after it does not");
+	video_step_rest(8.0f, 1);
+
+	assert_line_irq();
+	store_step(VERA_ISR, IRQ_LINE);
+	video_irq_line(2);
+	video_step_rest(8.0f, 2);
+	check(!video_irq_line(3), "WAI two cycles later does not");
+	video_step_rest(8.0f, 3);
+
+	assert_line_irq();
+	store_step(VERA_ISR, IRQ_LINE);
+	check(!video_irq_line(4), "nor does a four-cycle instruction");
+	video_step_rest(8.0f, 4);
+
+	assert_line_irq();
+	store_step(VERA_IEN, 0);
+	check(video_irq_line(3), "a store to IEN releases it as late");
+	video_step_rest(8.0f, 3);
+
+	video_reset();
+	store_step(VERA_ISR, IRQ_LINE);
+	check(!video_irq_line(3), "a store that releases nothing asserts nothing");
+	video_step_rest(8.0f, 3);
+
+	assert_line_irq();
+	video_set_debug_write(true);
+	store_step(VERA_ISR, IRQ_LINE);
+	video_set_debug_write(false);
+	check(!video_irq_line(3), "a debugger's write releases it at once");
+	video_step_rest(8.0f, 3);
+}
+
 int
 main(void)
 {
@@ -445,5 +563,7 @@ main(void)
 	test_clearing_the_status_leaves_the_nibble();
 	test_masks_collide_only_where_they_overlap();
 	test_the_nibble_cannot_raise_the_interrupt_line();
+	test_the_cpu_sees_the_line_two_cycles_after_it_asserts();
+	test_a_released_line_reads_asserted_for_a_wai_straight_after();
 	return x16_test_summary("vera_irq");
 }

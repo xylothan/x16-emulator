@@ -9632,7 +9632,7 @@ static int handle_x16_interrupt(int seq, cJSON *args) {
     const uint16_t vector = (uint16_t)((regs.e ? 0xFFF0 : 0xFFE0) + (is_nmi ? 0x0A : 0x0E));
 
     if (is_nmi) machine_nmi();
-    else        irq6502();
+    else      { cpu_irq_poll_sync(); irq6502(); }
 
     // Already halted on the handler, so the entry is not a new reason to stop:
     // left pending, a stop filter would fire on it after the next resume.

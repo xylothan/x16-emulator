@@ -14,7 +14,13 @@
 
 i2c_port_t i2c_port;
 
-void i2c_step(void) { }
+// Each i2c_step() records the clock line it saw; a test sets the SMC's hold.
+int via_fixture_i2c_steps;
+int via_fixture_i2c_clk_seen;
+bool via_fixture_scl_held;
+
+void i2c_step(void) { via_fixture_i2c_steps++; via_fixture_i2c_clk_seen = i2c_port.clk_in; }
+bool i2c_scl_held(void) { return via_fixture_scl_held; }
 
 // ─── IEC serial ─────────────────────────────────────────────────────────────
 

@@ -10,6 +10,7 @@
 #include "rtc.h"
 #include "io_trace.h"
 #include "input_log.h"
+#include "cpu/fake6502.h"
 
 #define LOG_LEVEL 0
 
@@ -71,6 +72,136 @@ static uint8_t device;
 static const i2c_target_t *target;
 static int last_scl = 1, last_sda = 1;
 
+// The SMC's USI (x16-smc r48 smc_wire.cpp) holds SCL low from the SCL fall
+// that overflows its counter until its interrupt handler has run: after each
+// address byte on the bus, then within its own transactions after every byte
+// and every acknowledge bit; and from the first fall after a START that
+// follows bytes written to it, the KERNAL's STOP then START, while
+// ISR(USI_START_vect) runs receiveHandler(). Cycles from that fall, measured
+// on hardware (hwtest HW7B, HW7C, HW7D); a STOP long before the START is
+// not measured.
+enum {
+	USI_LISTEN,      // waiting for START
+	USI_START,       // START seen, the next fall starts the count
+	USI_ADDRESS,     // VERIFY_ADDRESS
+	USI_ACK_IN,      // REQUEST_DATA: its acknowledge goes out
+	USI_BYTE_IN,     // RECEIVE_DATA
+	USI_ACK_OUT,     // SEND_DATA: the address acknowledged, a byte to load
+	USI_BYTE_OUT,    // GET_RESPONSE
+	USI_CTRL_ACK,    // EVAL_RESPONSE
+};
+
+#define SMC_HOLD_BASE 27
+enum {
+	HOLD_START_AFTER_WRITE   = SMC_HOLD_BASE + 34,
+	HOLD_OTHER_ADDRESS       = SMC_HOLD_BASE + 10,
+	HOLD_WRITE_ADDRESS       = SMC_HOLD_BASE + 14,
+	HOLD_READ_ADDRESS        = SMC_HOLD_BASE + 48,  // requestHandler(), a byte to send
+	HOLD_READ_ADDRESS_EMPTY  = SMC_HOLD_BASE + 57,  // requestHandler(), nothing: NACK
+	HOLD_ACK_IN              = SMC_HOLD_BASE + 4,
+	HOLD_BYTE_IN             = SMC_HOLD_BASE + 10,
+	HOLD_BYTE_LOAD           = SMC_HOLD_BASE + 16,
+	HOLD_BYTE_OUT            = SMC_HOLD_BASE + 4,
+	HOLD_CTRL_NACK           = SMC_HOLD_BASE + 7,
+};
+
+static int usi = USI_LISTEN;
+static int usi_count;           // SCL falls to the overflow
+static bool usi_wrote;          // a byte received since START: receiveHandler() runs
+static bool scl_hold;
+static uint32_t scl_hold_until;
+
+static uint32_t
+bus_cycle(void)
+{
+	return clockticks6502 + cpu_bus_index;
+}
+
+bool
+i2c_scl_held(void)
+{
+	// No longer than the longest hold, so an old one does not come back when
+	// the cycle counter wraps.
+	const uint32_t left = scl_hold_until - bus_cycle();
+	return scl_hold && left != 0 && left <= HOLD_READ_ADDRESS_EMPTY;
+}
+
+static void
+usi_hold(unsigned cycles)
+{
+	scl_hold = true;
+	scl_hold_until = bus_cycle() + cycles;
+}
+
+static void
+usi_count_to(int state, int falls)
+{
+	usi = state;
+	usi_count = falls;
+}
+
+static void
+usi_fall(void)
+{
+	if (usi == USI_LISTEN) {
+		return;
+	}
+	if (usi == USI_START) {
+		if (usi_wrote) {
+			usi_hold(HOLD_START_AFTER_WRITE);
+		}
+		usi_wrote = false;
+		usi_count_to(USI_ADDRESS, 8);
+		return;
+	}
+	if (--usi_count > 0) {
+		return;
+	}
+	switch (usi) {
+		case USI_ADDRESS:
+			if (device != DEVICE_SMC) {
+				usi_hold(HOLD_OTHER_ADDRESS);
+				usi = USI_LISTEN;
+			} else if (!read_mode) {
+				usi_hold(HOLD_WRITE_ADDRESS);
+				usi_count_to(USI_ACK_IN, 1);
+			} else if (ack_out) {
+				usi_hold(HOLD_READ_ADDRESS);
+				usi_count_to(USI_ACK_OUT, 1);
+			} else {
+				usi_hold(HOLD_READ_ADDRESS_EMPTY);
+				usi = USI_LISTEN;
+			}
+			break;
+		case USI_ACK_IN:
+			usi_hold(HOLD_ACK_IN);
+			usi_count_to(USI_BYTE_IN, 8);
+			break;
+		case USI_BYTE_IN:
+			usi_hold(HOLD_BYTE_IN);
+			usi_wrote = true;
+			usi_count_to(USI_ACK_IN, 1);
+			break;
+		case USI_ACK_OUT:
+			usi_hold(HOLD_BYTE_LOAD);
+			usi_count_to(USI_BYTE_OUT, 8);
+			break;
+		case USI_BYTE_OUT:
+			usi_hold(HOLD_BYTE_OUT);
+			usi_count_to(USI_CTRL_ACK, 1);
+			break;
+		case USI_CTRL_ACK:
+			if (ack_out) {
+				usi_hold(HOLD_BYTE_LOAD);
+				usi_count_to(USI_BYTE_OUT, 8);
+			} else {
+				usi_hold(HOLD_CTRL_NACK);
+				usi = USI_LISTEN;
+			}
+			break;
+	}
+}
+
 static int
 sda_line(void)
 {
@@ -101,6 +232,7 @@ bus_start(void)
 		i2c_debug_transactions_started++;
 	}
 	end_transaction();
+	usi = USI_START;
 	bus = BUS_RX;
 	bits = 0;
 	shift = 0;
@@ -111,6 +243,7 @@ static void
 bus_stop(void)
 {
 	end_transaction();
+	usi = USI_LISTEN;
 	if (bus != BUS_IDLE) {
 		i2c_debug_transactions_completed++;
 	}
@@ -177,6 +310,7 @@ scl_rising(int sda)
 static void
 scl_falling(void)
 {
+	usi_fall();
 	switch (bus) {
 		case BUS_RX_DONE:
 			i2c_port.data_out = ack_out ? 0 : 1;
@@ -237,6 +371,9 @@ i2c_step()
 
 void i2c_reset_state() {
 	bus = BUS_IDLE;
+	usi = USI_LISTEN;
+	usi_wrote = false;
+	scl_hold = false;
 	target = NULL;
 	count = 0;
 	read_mode = false;
@@ -518,11 +655,13 @@ i2c_debug_get_state(i2c_debug_state_t *out)
 // The bus state machine and its lines, the keyboard and mouse queues the SMC
 // serves, and the mouse's accumulated movement. The debug counters are left.
 // Version 1 held another bus state machine; it loads with the bus idle.
+// Version 3 adds the SMC's USI and its SCL hold; version 2 loads with them
+// idle.
 
 void
 i2c_state_save(ss_writer *w)
 {
-	ss_begin(w, "I2C ", 2);
+	ss_begin(w, "I2C ", 3);
 	ss_put_u32(w, (uint32_t)i2c_port.clk_in);
 	ss_put_u32(w, (uint32_t)i2c_port.data_in);
 	ss_put_u32(w, (uint32_t)i2c_port.data_out);
@@ -548,6 +687,11 @@ i2c_state_save(ss_writer *w)
 	ss_put_u16(w, (uint16_t)mouse_diff_y);
 	ss_put_u8(w, (uint8_t)wheel);
 	ss_put_u8(w, mouse_device_id);
+	ss_put_u8(w, (uint8_t)usi);
+	ss_put_u8(w, (uint8_t)usi_count);
+	ss_put_bool(w, usi_wrote);
+	ss_put_bool(w, scl_hold);
+	ss_put_u32(w, scl_hold_until);
 	ss_end(w);
 }
 
@@ -608,5 +752,21 @@ i2c_state_load(ss_reader *r)
 	mouse_diff_y    = (int16_t)ss_get_u16(r);
 	wheel           = (int8_t)ss_get_u8(r);
 	mouse_device_id = ss_get_u8(r);
+	usi = USI_LISTEN;
+	usi_count = 0;
+	usi_wrote = false;
+	scl_hold = false;
+	scl_hold_until = 0;
+	if (version >= 3) {
+		usi            = ss_get_u8(r);
+		usi_count      = ss_get_u8(r);
+		usi_wrote      = ss_get_bool(r);
+		scl_hold       = ss_get_bool(r);
+		scl_hold_until = ss_get_u32(r);
+		if (usi > USI_CTRL_ACK || usi_count > 8) {
+			usi = USI_LISTEN;
+			usi_count = 0;
+		}
+	}
 	ss_close(r);
 }

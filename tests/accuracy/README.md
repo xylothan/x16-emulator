@@ -80,6 +80,13 @@ python tools/gen_ym2151.py tb_opm ym2151/nuked-opm --commit <sha>
 
 Run with `ym_accuracy ym2151/nuked-opm`.
 
+Nuked-OPM latches timer A's LOAD bit at cycle 1. On an X16 (hwtest HW6 records
+`$62`, `$64`, `$65`) timer A's first overflow after LOAD comes one sample sooner
+at every NA, with periods and timer B as Nuked-OPM gives them. `tb_opm.c`
+therefore has the chip take LOAD as written; `opm.c` itself is unchanged. The
+vectors this alters are marked `+x16-timer-a-load` after the commit. `tb_opm
+stock` replays a script on Nuked-OPM as published.
+
 ## VIA
 
 `via/m6522/` holds bus vectors from m6522.vhd (hoglet67/BeebFpga), a 6522

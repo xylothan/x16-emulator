@@ -47,7 +47,12 @@ runs:
           echo "::warning::Artifact '$artifact' unavailable (artifacts expire); falling back to the latest x16-rom release."
           staging="$(mktemp -d)"
           gh release download -R X16Community/x16-rom --pattern '*.zip' --dir "$staging"
-          unzip -o "$staging"/*.zip -d "$ROM_DIR"
+          if command -v unzip >/dev/null; then
+            unzip -o "$staging"/*.zip -d "$ROM_DIR"
+          else
+            # Windows runners have no unzip; Windows' own tar reads zips.
+            /c/Windows/System32/tar.exe -xvf "$(cygpath -w "$staging"/*.zip)" -C "$ROM_DIR"
+          fi
           rm -rf "$staging"
         fi
 

@@ -13,8 +13,8 @@ MUTATIONS = [
         "name": "a debug read of slow I/O costs cycles",
         "file": "src/memory.c",
         # The write path guards alike, so the pattern includes the read's continuation.
-        "find": "if (!debugOn && address >= 0x9fa0) {\n\t\t// slow IO5-7 range\n\t\tclockticks6502 += 3;\n\t}\n\tif (address >= 0x9f00 && address < 0x9f10) {",
-        "into": "if (address >= 0x9fa0) {\n\t\t// slow IO5-7 range\n\t\tclockticks6502 += 3;\n\t}\n\tif (address >= 0x9f00 && address < 0x9f10) {",
+        "find": "\t\t// slow IO2 range\n\t\tif (!debugOn) {\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif ((address & 0x01) != 0) {",
+        "into": "\t\t// slow IO2 range\n\t\tif (true) {\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif ((address & 0x01) != 0) {",
         "count": 1,
         "caught_by": ["debugon_contract"],
     },
@@ -31,8 +31,8 @@ MUTATIONS = [
         "name": "a dummy bus cycle is not counted",
         "file": "src/memory.c",
         # SingleStepTests wdc65c02/v1 $EE: the write is cycle 5.
-        "find": "(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);\n\t\t}\n\t}\n\tcpu_bus_index++;",
-        "into": "(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);\n\t\t}\n\t}",
+        "find": "bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);\n\t}\n\tcpu_bus_index++;",
+        "into": "bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);\n\t}",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -90,7 +90,7 @@ MUTATIONS = [
         # No oracle says what an uninstalled bank returns; the test records
         # this emulator's answer as characterization. The mutation is here so
         # that record cannot quietly stop describing anything.
-        "find": "\t\t\treturn (address >> 8) & 0xff; // open bus read\n\t\t}\n\t} else { // banked ROM",
+        "find": "\t\t\treturn open_bank_read(address, debugOn);\n\t\t}\n\t} else { // banked ROM",
         "into": "\t\t\treturn 0;\n\t\t}\n\t} else { // banked ROM",
         "count": 1,
         "caught_by": ["memory_banking"],
@@ -110,8 +110,8 @@ MUTATIONS = [
         "name": "a program write to slow I/O is free",
         "file": "src/memory.c",
         # The other side of the same guard: an executed store still costs cycles.
-        "find": "\t\tif (!debugOn && address >= 0x9fa0) {\n\t\t\t// slow IO5-7 range\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif (address >= 0x9f00 && address < 0x9f10) {",
-        "into": "\t\tif (false && address >= 0x9fa0) {\n\t\t\t// slow IO5-7 range\n\t\t\tclockticks6502 += 3;\n\t\t}\n\t\tif (address >= 0x9f00 && address < 0x9f10) {",
+        "find": "\t\t\t// slow IO2 range\n\t\t\tif (!debugOn) {\n\t\t\t\tclockticks6502 += 3;\n\t\t\t}\n\t\t\t// Both ports are partially decoded.",
+        "into": "\t\t\t// slow IO2 range\n\t\t\tif (false) {\n\t\t\t\tclockticks6502 += 3;\n\t\t\t}\n\t\t\t// Both ports are partially decoded.",
         "count": 1,
         "caught_by": ["debug_write_path"],
     },
@@ -143,8 +143,17 @@ MUTATIONS = [
     {
         "name": "a YM write is not brought up to its cycle",
         "file": "src/memory.c",
-        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\taudio_render();",
+        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\taudio_render();",
         "into": "\t\t\taudio_render();",
+        "count": 1,
+        "caught_by": ["cpu_access_cycles"],
+    },
+    {
+        "name": "a YM write lands as its access ends",
+        "file": "src/memory.c",
+        # hwtest HW12 record $D9.
+        "find": "audio_catch_up(cpu_access_offset() - 1);",
+        "into": "audio_catch_up(cpu_access_offset());",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -167,8 +176,8 @@ MUTATIONS = [
     {
         "name": "a VERA read does not bring the sound chips up to its cycle",
         "file": "src/memory.c",
-        "find": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t\taudio_catch_up(cpu_access_offset());\n\t\t}\n\t\treturn video_read",
-        "into": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t}\n\t\treturn video_read",
+        "find": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t\taudio_catch_up(cpu_access_offset());\n\t\t}\n\t\tif (!debugOn && ((address & 0x1f) == 3",
+        "into": "\t\t\tvideo_catch_up(cpu_access_offset());\n\t\t}\n\t\tif (!debugOn && ((address & 0x1f) == 3",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -183,10 +192,27 @@ MUTATIONS = [
     {
         "name": "a YM write is caught up after it lands",
         "file": "src/memory.c",
-        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tif (YM_write(port, value)) {",
-        "into": "\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tconst bool ym_lost = YM_write(port, value);\n\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\tif (ym_lost) {",
+        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tif (YM_write(port, value)) {",
+        "into": "\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tconst bool ym_lost = YM_write(port, value);\n\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\tif (ym_lost) {",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
+    {
+        "name": "a back-to-back data port read is fresh",
+        "file": "src/memory.c",
+        # hwtest HW1 record $41: INC $9F23,X writes the first byte read plus one.
+        "find": "now - data_port_cycle[port] == 1",
+        "into": "now - data_port_cycle[port] == 0",
+        "count": 1,
+        "caught_by": ["cpu_dummy_cycles"],
+    },
+    {
+        "name": "The YM's even addresses read the bus",
+        "file": "src/memory.c",
+        # hwtest HW6 record $61.
+        "find": "\t\treturn 0xff;\n\t} else if (address >= 0x9fb0",
+        "into": "\t\treturn bus_value;\n\t} else if (address >= 0x9fb0",
+        "count": 1,
+        "caught_by": ["open_bus"],
+    },
 ]
-

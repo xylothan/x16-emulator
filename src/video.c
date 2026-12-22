@@ -212,15 +212,23 @@ static uint16_t       sprite_log_n;
 #define FETCH_NONE 0xFFFF
 static uint16_t       fetched_y = FETCH_NONE;
 // The clocks of this line, as render_time_r, on which the CPU's data port holds
-// VRAM: it outranks every renderer (vram_if.v:124-127).
-static uint8_t        port_bus[VGA_SCAN_WIDTH];
+// VRAM: it outranks every renderer (vram_if.v:124-127). Entry -1 is the clock
+// render_start is up, and -2 the one before, the last of the line before.
+static uint8_t        port_bus_clocks[2 + VGA_SCAN_WIDTH];
+#define port_bus      (port_bus_clocks + 2)
 static bool           port_bus_any;
+// The VRAM words the CPU wrote during this line, as they were: a layer reads
+// what was there on the clock its request was granted (vram_if.v:124-146).
+#define VRAM_LOG_MAX 256
+typedef struct { uint16_t dot; uint16_t word; uint32_t old; } vram_write_t;
+static vram_write_t   vram_log[VRAM_LOG_MAX];
+static uint16_t       vram_log_n;
 
 static void
 port_bus_clear(void)
 {
 	if (port_bus_any) {
-		memset(port_bus, 0, sizeof port_bus);
+		memset(port_bus_clocks, 0, sizeof port_bus_clocks);
 		port_bus_any = false;
 	}
 }
@@ -341,6 +349,14 @@ int frame_count = 0;
 // a frame.
 static unsigned step_consumed;
 static bool step_consumed_frame;
+static bool irq_pen;    // the IRQ output two cycles before the last step's end
+
+// CPU cycles, from the step's start, that the IRQ line stays asserted after a
+// write released it. A write acts once its strobe has ended and passed the
+// synchroniser (top.v:258-266), about 1.5 CPU cycles later: a WAI straight
+// after the store still finds the line asserted (hwtest HW13 record $DB).
+#define IRQ_RELEASE_CYCLES 3
+static uint8_t irq_hold;
 
 // CPU cycles elapsed, accumulated from the counts video_step() is handed. Kept
 // here rather than read from clockticks6502 so that video.c does not pull the
@@ -415,6 +431,8 @@ video_reset()
 	memset(line_state_valid, 0, sizeof(line_state_valid));
 	step_consumed = 0;
 	step_consumed_frame = false;
+	irq_pen = false;
+	irq_hold = 0;
 
 	// init I/O registers
 	memset(io_addr, 0, sizeof(io_addr));
@@ -1367,6 +1385,7 @@ video_reset_layer_pipeline(void)
 	fetch_log_n    = 0;
 	fetch_log_lost = false;
 	sprite_log_n   = 0;
+	vram_log_n     = 0;
 	port_bus_clear();
 	fetched_y      = FETCH_NONE;
 	memset(layer_fsm, 0, sizeof(layer_fsm));
@@ -2249,6 +2268,15 @@ video_set_debug_write(bool on)
 	debug_port_write = on;
 }
 
+// After a write to IEN or ISR; was_out is the line before it.
+static void
+irq_released_by_write(bool was_out)
+{
+	if (was_out && !debug_port_write && !video_get_irq_out()) {
+		irq_hold = (uint8_t)(step_consumed + IRQ_RELEASE_CYCLES);
+	}
+}
+
 // One byte through the data port. Wrapped rather than called inline because
 // the enabled test has to happen BEFORE sprite_trace_current_line() runs: C
 // evaluates arguments before the callee can decline them, and that helper is a
@@ -2281,6 +2309,24 @@ in_area(uint32_t a, uint32_t base, uint32_t size)
 	return a >= base && a < base + size;
 }
 
+// Whether a layer reads address a: 1 as its map, 2 as its tiles or bitmap.
+static int
+layer_vram_part(const struct video_layer_properties *p, uint32_t a)
+{
+	const uint32_t bpp = 1u << p->color_depth;
+	uint32_t map = 0, tiles;
+	if (p->bitmap_mode) {
+		tiles = (uint32_t)p->tilew * p->tileh * bpp / 8;
+	} else {
+		map = 2u << (p->mapw_log2 + p->maph_log2);
+		// 256 characters in text modes, 1024 tiles otherwise.
+		tiles = (uint32_t)p->tilew * p->tileh * bpp / 8 * (p->text_mode ? 256 : 1024);
+	}
+	if (map && in_area(a, p->map_base, map))
+		return 1;
+	return in_area(a, p->tile_base, tiles) ? 2 : 0;
+}
+
 // Which region a VRAM write lands in, from the live layer registers.
 static video_vram_region_t
 vram_region(uint32_t a)
@@ -2293,19 +2339,10 @@ vram_region(uint32_t a)
 	if (a >= ADDR_PSG_START)
 		return VIDEO_VRAM_PSG;
 	for (int l = NUM_LAYERS - 1; l >= 0; l--) {
-		const struct video_layer_properties *p = &layer_properties[l];
-		const uint32_t bpp = 1u << p->color_depth;
-		uint32_t map = 0, tiles;
-		if (p->bitmap_mode) {
-			tiles = (uint32_t)p->tilew * p->tileh * bpp / 8;
-		} else {
-			map = 2u << (p->mapw_log2 + p->maph_log2);
-			// 256 characters in text modes, 1024 tiles otherwise.
-			tiles = (uint32_t)p->tilew * p->tileh * bpp / 8 * (p->text_mode ? 256 : 1024);
-		}
-		if (map && in_area(a, p->map_base, map))
+		const int part = layer_vram_part(&layer_properties[l], a);
+		if (part == 1)
 			return l ? VIDEO_VRAM_L1_MAP : VIDEO_VRAM_L0_MAP;
-		if (in_area(a, p->tile_base, tiles))
+		if (part == 2)
 			return l ? VIDEO_VRAM_L1_TILES : VIDEO_VRAM_L0_TILES;
 	}
 	return VIDEO_VRAM_OTHER;
@@ -2368,8 +2405,7 @@ fetch_note(uint8_t reg, uint8_t value)
 // after its own: a write the next clock (addr_data.v:658-690), and the
 // fetch-ahead the address change sets off the clock after (:947-965). Clock 0
 // is render_time_r PORT_BUS_LEAD after the access's dot, as measured for
-// writes on the 49.0.6 netlist. One at dot 0 or 1 falls after the last grant of
-// the line before (vram_if.v:124-138). The debugger's accesses take no clocks.
+// writes on the 49.0.6 netlist. The debugger's accesses take no clocks.
 #define PORT_BUS_LEAD (-2)
 static void
 note_port_bus(int first, int n)
@@ -2378,7 +2414,7 @@ note_port_bus(int first, int n)
 		return;
 	}
 	for (int c = write_dot() + PORT_BUS_LEAD + first; n > 0; n--, c++) {
-		if (c >= 0 && c < (int)sizeof port_bus) {
+		if (c < VGA_SCAN_WIDTH) {
 			port_bus[c]  = 1;
 			port_bus_any = true;
 		}
@@ -2390,6 +2426,48 @@ vram_word(uint16_t addr)
 {
 	const uint8_t *p = &video_ram[(uint32_t)(addr & 0x7FFF) << 2];
 	return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+// Call before a data port write stores to a. The debugger's writes are not the
+// machine's.
+static void
+vram_log_note(uint32_t a)
+{
+	if (debug_port_write || vram_log_n == VRAM_LOG_MAX) {
+		return;
+	}
+	const uint16_t word = (a >> 2) & 0x7FFF;
+	vram_log[vram_log_n++] = (vram_write_t){ write_dot(), word, vram_word(word) };
+}
+
+// A word as a request granted on clock c of layers_run read it. A write at dot
+// d stores on clock d.
+static uint32_t
+vram_word_at(uint16_t addr, int c)
+{
+	for (uint16_t k = 0; k < vram_log_n; k++) {
+		if (vram_log[k].word == addr && vram_log[k].dot >= c) {
+			return vram_log[k].old;
+		}
+	}
+	return vram_word(addr);
+}
+
+// Whether a layer may have read something the CPU changed during this line.
+static bool
+vram_log_matters(uint8_t dc_video)
+{
+	for (uint16_t k = 0; k < vram_log_n; k++) {
+		if (vram_log[k].old == vram_word(vram_log[k].word)) {
+			continue;
+		}
+		for (int l = 0; l < NUM_LAYERS; l++) {
+			if ((dc_video & (0x10 << l)) && layer_vram_part(&fetch_layer_properties[l], (uint32_t)vram_log[k].word << 2)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 // A layer's registers decoded for one line, layer_renderer.v:39-124 and 190-199.
@@ -2487,8 +2565,10 @@ layer_tile_addr(const struct layer_fetch *s, const struct layer_dec *d)
 }
 
 static void
-layer_fetch_clock(struct layer_fetch *s, const struct layer_dec *d, bool start, uint8_t *lb)
+layer_fetch_clock(struct layer_fetch *s, const struct layer_dec *d, int c, uint8_t *lb)
 {
+	const bool start = c == 1;
+
 	// Pixel renderer, layer_renderer.v:332-563.
 	const bool line_done = ((s->lb_idx >> 7) & 7) == 5;
 	uint8_t    xcnt_n    = s->xcnt;
@@ -2556,7 +2636,7 @@ layer_fetch_clock(struct layer_fetch *s, const struct layer_dec *d, bool start, 
 			break;
 		case LR_WAIT_FETCH_MAP:
 			if (s->ack) {
-				s->map_data = vram_word(s->ack_addr);
+				s->map_data = vram_word_at(s->ack_addr, c - 1);
 				s->strobe   = 0;
 				s->state    = LR_FETCH_TILE;
 			}
@@ -2569,7 +2649,7 @@ layer_fetch_clock(struct layer_fetch *s, const struct layer_dec *d, bool start, 
 			break;
 		case LR_WAIT_FETCH_TILE:
 			if (s->ack) {
-				s->tile_data           = vram_word(s->ack_addr);
+				s->tile_data           = vram_word_at(s->ack_addr, c - 1);
 				s->strobe              = 0;
 				s->next_render_mapdata = (uint8_t)(layer_map_ent(s, d) >> 8);
 				s->state               = LR_RENDER;
@@ -2630,9 +2710,20 @@ layer_fsm_unfinished(const struct layer_fetch *s)
 		return true;
 	}
 	// A request still waiting is granted and its answer dropped by the next
-	// render_start, as if there had been none.
+	// render_start, as if there had been none, unless layer_stale_request_held.
 	return !(s->state == LR_WAIT_START && !s->strobe) &&
 	       !((s->state == LR_WAIT_FETCH_MAP || s->state == LR_WAIT_FETCH_TILE) && s->strobe);
+}
+
+// render_start does not clear the request (layer_renderer.v:319-325). Granted
+// on that clock its answer is dropped; granted later it is taken for the first
+// map or tile word of the new line.
+static bool
+layer_stale_request_held(void)
+{
+	const uint8_t dc = fetch_reg_comp[0];
+	const bool    w0 = (dc & 0x10) && layer_fsm[0].strobe, w1 = (dc & 0x20) && layer_fsm[1].strobe;
+	return (w0 && w1) || ((w0 || w1) && port_bus[-1]);
 }
 
 // Clocking on changes nothing until the next render_start: 2 when the line is
@@ -2690,6 +2781,9 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 			}
 		}
 		if (c == 0) {
+			if (cpu_bus && cpu_bus[-2]) {
+				s[0].ack = s[1].ack = 0;
+			}
 			continue;
 		}
 		// Both renderers done, or stalled with nothing left that could enable
@@ -2705,7 +2799,7 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 		// The read returns what was at the address the clock it was granted.
 		const bool     req0  = s[0].strobe && !s[0].ack && (dc & 0x10);
 		const bool     req1  = s[1].strobe && !s[1].ack && (dc & 0x20);
-		const bool     cpu   = cpu_bus && c >= 2 && cpu_bus[c - 2];
+		const bool     cpu   = cpu_bus && cpu_bus[c - 2];
 		const uint16_t addr0 = s[0].bus_addr, addr1 = s[1].bus_addr;
 		// Indexed by sprite_renderer.v's render_time_r, two clocks behind c.
 		if (taken && c >= 2 && c - 2 <= SPRITE_RENDER_TIME) {
@@ -2714,8 +2808,8 @@ layers_run(uint16_t line_idx, struct layer_fetch *s, uint8_t (*lb_this)[SCREEN_W
 		// A pixel is written the clock after it is made (layer_renderer.v:546-563),
 		// and from dot 0 that is into the other buffer.
 		uint8_t(*lb)[SCREEN_WIDTH] = c >= VGA_SCAN_WIDTH - 1 ? lb_next : lb_this;
-		layer_fetch_clock(&s[0], &d[0], c == 1, lb[0]);
-		layer_fetch_clock(&s[1], &d[1], c == 1, lb[1]);
+		layer_fetch_clock(&s[0], &d[0], c, lb[0]);
+		layer_fetch_clock(&s[1], &d[1], c, lb[1]);
 		s[0].ack = req0 && !cpu;
 		s[1].ack = req1 && !req0 && !cpu;
 		if (s[0].ack) s[0].ack_addr = addr0;
@@ -2776,6 +2870,9 @@ layer_bus_cpu_collides(void)
 	if (!port_bus_any) {
 		return false;
 	}
+	if (layer_stale_request_held() || (port_bus[-2] && (layer_fsm[0].ack || layer_fsm[1].ack))) {
+		return true;
+	}
 	for (int j = 0; j <= SPRITE_RENDER_TIME; j++) {
 		if (port_bus[j] && layer_bus_taken[j]) {
 			return true;
@@ -2801,13 +2898,17 @@ layer_bus_schedule(void)
 	return taken;
 }
 
-// Whether the CPU can have moved a layer's pixels: past dot 798 they go to the
-// next line's buffer (layers_run). Each clock it takes delays the layers by
-// at most two, one each.
+// Whether a layer can run past the line, on its own or for the CPU's clocks:
+// past dot 798 its pixels go to the next line's buffer (layers_run), and a
+// request still out then can upset the next line. Each clock the CPU takes
+// delays the layers by at most two, one each.
 static bool
-layer_bus_cpu_late(void)
+layer_bus_late(void)
 {
 	layer_bus_base();
+	if (layer_bus_settle >= VGA_SCAN_WIDTH - 1 || layer_stale_request_held()) {
+		return true;
+	}
 	if (!layer_bus_cpu_collides()) {
 		return false;
 	}
@@ -2859,6 +2960,7 @@ fetch_line(uint16_t y, bool timed)
 		fetch_log_n    = 0;
 		fetch_log_lost = false;
 		sprite_log_n   = 0;
+		vram_log_n     = 0;
 		port_bus_clear();
 	}
 	fetched_y = y;
@@ -2986,7 +3088,7 @@ fetch_line(uint16_t y, bool timed)
 				layer_fsm_settle(&layer_fsm[0], dc_video & 0x10);
 				layer_fsm_settle(&layer_fsm[1], dc_video & 0x20);
 			} else if (timed && !fetch_log_lost &&
-			           (layers_written || layer_bus_cpu_late() || layer_fsm_unfinished(&layer_fsm[0]) ||
+			           (layers_written || layer_bus_late() || vram_log_matters(dc_video) || layer_fsm_unfinished(&layer_fsm[0]) ||
 			            layer_fsm_unfinished(&layer_fsm[1]))) {
 				fetch_layers_timed(eff_y);
 			} else {
@@ -3020,6 +3122,7 @@ fetch_line(uint16_t y, bool timed)
 	fetch_log_n    = 0;
 	fetch_log_lost = false;
 	sprite_log_n   = 0;
+	vram_log_n     = 0;
 	port_bus_clear();
 }
 
@@ -3206,6 +3309,32 @@ comp_scanline(uint16_t y)
 	return prev >= 512 ? 511 : comp_line_counter(y) & 0x1FF;
 }
 
+// SCANLINE bits 0-7 as the CPU reads them. top.v:180 and 240 put the counter on
+// the bus unregistered, so a read ending just after it steps gets the bits that
+// have not switched yet as they were. In ns after the step, from the order and
+// share of the torn values in hwtest HW0B; the scale, about 5 ns, from the
+// counts in HW0B and HW0C. Bit 0 rising is not measured: it never shows.
+// The clocks locked, no read comes this close to the step.
+static uint8_t
+scanline_on_bus(void)
+{
+	static const float fall_ns[8] = { 5.0f, 1.9f, 0.9f, 1.0f, 2.4f, 1.9f, 0.9f, 0.5f };
+	static const float rise_ns[8] = { 0.5f, 0.3f, 0.8f, 0.0f, 1.4f, 0.5f, 0.0f, 0.2f };
+	const uint8_t now = (uint8_t)comp_scanline(vga_scan_pos_y);
+	const float   ns  = vga_scan_pos_x * (1000 / PIXEL_FREQ);
+	if (ns <= 0 || ns >= fall_ns[0]) { // 0: not stepped since the reset
+		return now;
+	}
+	const uint8_t old  = (uint8_t)comp_scanline(vga_scan_pos_y == 0 ? SCAN_HEIGHT - 1 : vga_scan_pos_y - 1);
+	uint8_t       late = 0;
+	for (int b = 0; b < 8; b++) {
+		if (ns < ((now >> b) & 1 ? rise_ns[b] : fall_ns[b])) {
+			late |= 1 << b;
+		}
+	}
+	return (now & ~late) | (old & late);
+}
+
 void
 video_catch_up(unsigned offset)
 {
@@ -3213,6 +3342,29 @@ video_catch_up(unsigned offset)
 		step_consumed_frame |= video_step(MHZ, (float)(offset - step_consumed), false);
 		step_consumed = offset;
 	}
+}
+
+// VERA's IRQ line as the CPU's interrupt poll saw it during the step just
+// run, before video_step_rest(). The 65C02 decides in an instruction's
+// penultimate cycle on the line sampled as the cycle before it ends, so the
+// line counts if it was low by the end of the cycle two before the step's
+// last (hwtest HW5 records $80 and $81: the line interrupt is taken two
+// cycles after the emulator otherwise took it). A one-cycle step (WAI) uses
+// the line kept from the step before.
+bool
+video_irq_line(unsigned clocks)
+{
+	bool line;
+	if (clocks >= 2) {
+		video_catch_up(clocks - 2);
+		line = video_get_irq_out() || clocks - 2 < irq_hold;
+		video_catch_up(clocks - 1);
+	} else {
+		line = irq_pen;
+	}
+	irq_pen = video_get_irq_out();
+	irq_hold = (uint8_t)(irq_hold > clocks ? irq_hold - clocks : 0);
+	return line;
 }
 
 bool
@@ -3225,6 +3377,15 @@ video_step_rest(float mhz, unsigned clocks)
 	return new_frame;
 }
 
+// Dots VERA falls behind the CPU over a line. hwtest HW0C: 7.4 to 8.7 ppm on
+// one board. Taken a line at a time: a cycle's share is below the counter's
+// precision.
+static float
+clock_drift_dots(float width)
+{
+	return width * clock_drift_ppm * 1e-6f;
+}
+
 bool
 video_step(float mhz, float steps, bool midline)
 {
@@ -3234,7 +3395,7 @@ video_step(float mhz, float steps, bool midline)
 	sprite_trace_cpu_cycles += (uint32_t)steps;
 	vga_scan_pos_x += PIXEL_FREQ * steps / mhz;
 	if (vga_scan_pos_x > VGA_SCAN_WIDTH) {
-		vga_scan_pos_x -= VGA_SCAN_WIDTH;
+		vga_scan_pos_x -= VGA_SCAN_WIDTH + clock_drift_dots(VGA_SCAN_WIDTH);
 		if (!ntsc_mode) {
 			render_line(vga_scan_pos_y - VGA_Y_OFFSET, VGA_SCAN_WIDTH);
 			line_buf_sel ^= 1;
@@ -3275,7 +3436,7 @@ video_step(float mhz, float steps, bool midline)
 	}
 	ntsc_half_cnt += PIXEL_FREQ * steps / mhz;
 	if (ntsc_half_cnt > NTSC_HALF_SCAN_WIDTH) {
-		ntsc_half_cnt -= NTSC_HALF_SCAN_WIDTH;
+		ntsc_half_cnt -= NTSC_HALF_SCAN_WIDTH + clock_drift_dots(NTSC_HALF_SCAN_WIDTH);
 		if (ntsc_mode) {
 			if (ntsc_scan_pos_y < SCAN_HEIGHT) {
 				y = ntsc_scan_pos_y - NTSC_Y_OFFSET_LOW;
@@ -3519,7 +3680,7 @@ props_io(ss_writer *w, ss_reader *r, void *structs, size_t struct_size, int n, s
 	}
 }
 
-#define VERA_CHUNK_VERSION 6
+#define VERA_CHUNK_VERSION 7
 
 // Bytes only version 4 has (previous composer and layer registers, old line
 // enables, the held line) and bytes only version 5 has (fetch state). A chunk
@@ -3530,6 +3691,7 @@ enum {
 	VERA_V6_ONLY = 2 * 2 + 6 + 1,
 	VERA_V5_PAD  = VERA_V4_ONLY - VERA_V5_ONLY,
 	VERA_V6_PAD  = VERA_V5_PAD - VERA_V6_ONLY,
+	VERA_V7_PAD  = VERA_V6_PAD - 2,
 };
 _Static_assert(VERA_V6_PAD > 0, "the version 6 VERA chunk outgrew version 4's");
 _Static_assert(sizeof(sprite_edge_mask) == 2 * 2, "VERA_V6_ONLY no longer counts the version 6 fields");
@@ -3652,7 +3814,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		SS_BLOCK(fetch_reg_layer);
 		SS_BLOCK(fetch_reg_comp);
 		if (w) {
-			ss_put_u8(w, fetch_log_lost || fetch_log_n || sprite_log_n || port_bus_any);
+			ss_put_u8(w, fetch_log_lost || fetch_log_n || sprite_log_n || vram_log_n || port_bus_any);
 		} else {
 			fetch_log_lost = ss_get_u8(r) != 0;
 		}
@@ -3683,8 +3845,17 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 			}
 			if (w) ss_put_u16(w, sprite_carry.x); else sprite_carry.x = ss_get_u16(r);
 			SS_BLOCK(comp_vstarted);
-			uint8_t pad[VERA_V6_PAD] = { 0 };
-			SS_BLOCK(pad);
+			if (w || version >= 7) {
+				SS_BLOCK(irq_pen);
+				SS_BLOCK(irq_hold); // zero in states saved before it
+				uint8_t pad[VERA_V7_PAD] = { 0 };
+				SS_BLOCK(pad);
+			} else {
+				irq_pen = (isr & ien) != 0;
+				irq_hold = 0;
+				uint8_t pad[VERA_V6_PAD] = { 0 };
+				SS_BLOCK(pad);
+			}
 		} else {
 			memset(sprite_edge_mask, 0, sizeof(sprite_edge_mask));
 			memset(&sprite_carry, 0, sizeof(sprite_carry));
@@ -3695,9 +3866,12 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		if (r) {
 			fetch_log_n  = 0;
 			sprite_log_n = 0;
+			vram_log_n   = 0;
 			port_bus_clear();
 		}
 	} else {
+		irq_pen = (isr & ien) != 0;
+		irq_hold = 0;
 		memcpy(fetch_reg_layer, reg_layer, sizeof(fetch_reg_layer));
 		memcpy(fetch_layer_properties, layer_properties, sizeof(fetch_layer_properties));
 		fetch_reg_comp[0] = reg_composer[0];
@@ -3707,6 +3881,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		fetch_log_n    = 0;
 		fetch_log_lost = false;
 		sprite_log_n   = 0;
+		vram_log_n     = 0;
 		port_bus_clear();
 		fetched_y      = FETCH_NONE;
 		memset(layer_fsm, 0, sizeof(layer_fsm));
@@ -5322,7 +5497,7 @@ static uint8_t video_read_inner(uint8_t reg, bool debugOn) {
 		case 0x05: return (io_dcsel << 1) | io_addrsel;
 		case 0x06: return ((irq_line & 0x100) >> 1) | ((scanline & 0x100) >> 2) | (ien & 0xF);
 		case 0x07: return isr | (pcm_is_fifo_almost_empty_at(audio_vera_read_clocks()) ? 8 : 0);
-		case 0x08: return scanline & 0xFF;
+		case 0x08: return debugOn || ntsc_mode ? scanline & 0xFF : scanline_on_bus();
 
 		case 0x09:
 		case 0x0A:
@@ -5447,6 +5622,7 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 				// The poke sets off no fetch-ahead (addr_data.v:886-891).
 				note_port_bus(0, 1);
 				uint8_t mask = value >> 6;
+				vram_log_note(io_addr[1]);
 				switch (mask) {
 					case 0x00:
 						video_ram[io_addr[1] & 0x1FFFF] = (fx_cache[fx_cache_byte_index] & 0xc0) | (io_rddata[1] & 0x3f);
@@ -5477,6 +5653,7 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 				printf("WRITE video_space[$%X] = $%02X\n", address, value);
 			}
 
+			vram_log_note(address);
 			bool special = fx_special_addr(address);
 			if (address >= ADDR_PALETTE_START && address < ADDR_PALETTE_END) {
 				// The palette is read as each pixel leaves.
@@ -5572,14 +5749,20 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 			io_dcsel = (value >> 1) & 0x3f;
 			io_addrsel = value & 1;
 			break;
-		case 0x06:
+		case 0x06: {
+			const bool was_out = video_get_irq_out();
 			irq_line = (irq_line & 0xFF) | ((value >> 7) << 8);
 			ien = value & 0xF;
+			irq_released_by_write(was_out);
 			break;
-		case 0x07:
+		}
+		case 0x07: {
 			// top.v:439-444: a write clears only the three latched bits.
+			const bool was_out = video_get_irq_out();
 			isr &= ~(value & 0x07);
+			irq_released_by_write(was_out);
 			break;
+		}
 		case 0x08:
 			irq_line = (irq_line & 0x100) | value;
 			break;

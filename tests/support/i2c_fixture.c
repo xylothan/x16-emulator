@@ -8,12 +8,14 @@
 uint8_t MHZ = 8;
 bool pwr_long_press = false;
 int i2c_fixture_nmis = 0;
+uint32_t clockticks6502 = 0;
+uint8_t cpu_bus_index = 0;
 
 void main_shutdown(void) { }
 void nmi6502(void) { i2c_fixture_nmis++; }
 
-static void
-lines(int scl, int sda)
+void
+i2c_bus_lines(int scl, int sda)
 {
 	i2c_port.clk_in = scl;
 	i2c_port.data_in = sda;
@@ -23,35 +25,35 @@ lines(int scl, int sda)
 void
 i2c_bus_start(void)
 {
-	lines(i2c_port.clk_in, 1);
-	lines(1, 1);
-	lines(1, 0);
-	lines(0, 0);
+	i2c_bus_lines(i2c_port.clk_in, 1);
+	i2c_bus_lines(1, 1);
+	i2c_bus_lines(1, 0);
+	i2c_bus_lines(0, 0);
 }
 
 void
 i2c_bus_stop(void)
 {
-	lines(0, 0);
-	lines(1, 0);
-	lines(1, 1);
+	i2c_bus_lines(0, 0);
+	i2c_bus_lines(1, 0);
+	i2c_bus_lines(1, 1);
 }
 
 static void
 bit_out(int b)
 {
-	lines(0, b);
-	lines(1, b);
-	lines(0, b);
+	i2c_bus_lines(0, b);
+	i2c_bus_lines(1, b);
+	i2c_bus_lines(0, b);
 }
 
 static int
 bit_in(void)
 {
-	lines(0, 1);
-	lines(1, 1);
+	i2c_bus_lines(0, 1);
+	i2c_bus_lines(1, 1);
 	const int b = i2c_port.data_out;
-	lines(0, 1);
+	i2c_bus_lines(0, 1);
 	return b;
 }
 

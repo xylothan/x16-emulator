@@ -218,6 +218,37 @@ static void ym_lost_write(uint8_t reg, uint8_t val) {
 	       reg, val, format_addr(opcode_addr, regs.k, x16_bank_of(opcode_addr)));
 }
 
+// The last value on the data bus. An address nothing drives reads as this:
+// the bus holds its charge between cycles.
+static uint8_t bus_value;
+
+// The 65C816 puts the bank address on the data bus in the first half of every
+// cycle, so that is what an undriven address reads (hwtest HW0B, HW1, HW2 on a
+// W65C816S; measured for bank 0).
+static inline void
+bus_cycle_start(uint8_t bank)
+{
+	if (regs.is65c816) {
+		bus_value = bank;
+	}
+}
+
+// Undriven banked RAM or ROM.
+static inline uint8_t
+open_bank_read(uint16_t address, bool debugOn)
+{
+	if (regs.is65c816) {
+		return debugOn ? 0 : bus_value;
+	}
+	return (address >> 8) & 0xff;
+}
+
+uint8_t
+memory_bus_value(void)
+{
+	return bus_value;
+}
+
 static inline uint8_t
 guest_read(uint16_t address, uint8_t bank) {
 	// Report access to uninitialized RAM (if option selected)
@@ -257,8 +288,10 @@ guest_read(uint16_t address, uint8_t bank) {
 // debug_read6502() and never arrive here.
 uint8_t
 read6502(uint16_t address, uint8_t bank) {
+	bus_cycle_start(bank);
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
+	bus_value = value;
 	cpu_bus_index++;
 	if (debug_wp_armed_cpu_read > 0 && bank == 0 && debug_wp_check_read(address, value, false)) {
 		DEBUGBreakOnWatchpoint();
@@ -268,8 +301,10 @@ read6502(uint16_t address, uint8_t bank) {
 
 uint8_t
 fetch6502(uint16_t address, uint8_t bank) {
+	bus_cycle_start(bank);
 	if (!is_gen2) bank = 0;
 	const uint8_t value = guest_read(address, bank);
+	bus_value = value;
 	cpu_bus_index++;
 	if (debug_wp_armed_cpu_read > 0 && bank == 0 && debug_wp_check_read(address, value, true)) {
 		DEBUGBreakOnWatchpoint();
@@ -277,18 +312,24 @@ fetch6502(uint16_t address, uint8_t bank) {
 	return value;
 }
 
-// A bus cycle whose data the CPU discards. Only the I/O page can notice one.
-// The I/O decode uses the address alone; the 65C816's VDA and VPA do not take
-// part, so its internal cycles reach a device like any other.
+// A bus cycle whose data the CPU discards. Only the I/O page sees it as an
+// access; elsewhere it still leaves its value on the bus. The I/O decode uses
+// the address alone; the 65C816's VDA and VPA do not take part, so its
+// internal cycles reach a device like any other.
 void
 dummy6502(uint16_t address, uint8_t bank, bool write, uint8_t value)
 {
-	if ((!is_gen2 || bank == 0) && address >= 0x9f00 && address < 0xa000) {
-		if (write) {
+	bus_cycle_start(bank);
+	if (!is_gen2) bank = 0;
+	if (write) {
+		if (bank == 0 && address >= 0x9f00 && address < 0xa000) {
 			real_write6502(address, 0, value, false);
-		} else {
-			(void)real_read6502(address, 0, false, USE_CURRENT_X16_BANK);
 		}
+		bus_value = value;
+	} else if (bank == 0 && address >= 0x9f00 && address < 0xa000) {
+		bus_value = real_read6502(address, 0, false, USE_CURRENT_X16_BANK);
+	} else {
+		bus_value = real_read6502(address, bank, true, USE_CURRENT_X16_BANK);
 	}
 	cpu_bus_index++;
 }
@@ -345,13 +386,37 @@ cpu_access_offset(void)
 	return (unsigned)(clockticks6502 + cpu_bus_index - cpu_step_base);
 }
 
+// VERA acts on a data-port read once the strobe has ended and passed its
+// three-stage synchroniser (top.v:258-266); only then does the address step
+// and the fetch-ahead start (addr_data.v:549-552, 893-896). A read of the same
+// port on the very next CPU cycle comes before that fetch lands and returns the
+// byte the previous read returned, though the address still steps. Two such
+// reads happen only inside one instruction (a read-modify-write, an indexing
+// cycle), so this needs no saving.
+static uint32_t data_port_cycle[2];
+static uint8_t  data_port_value[2];
+static bool     data_port_valid[2];
+
+static uint8_t
+vera_data_port_read(uint16_t address)
+{
+	const int port = (address & 0x1f) - 3;
+	const uint32_t now = clockticks6502 + cpu_bus_index;
+	uint8_t value = video_read(address & 0x1f, false);
+	if (data_port_valid[port] && now - data_port_cycle[port] == 1) {
+		value = data_port_value[port];
+	}
+	data_port_cycle[port] = now;
+	data_port_value[port] = value;
+	data_port_valid[port] = true;
+	return value;
+}
+
 static uint8_t
 io_read(uint16_t address, bool debugOn)
 {
-	if (!debugOn && address >= 0x9fa0) {
-		// slow IO5-7 range
-		clockticks6502 += 3;
-	}
+	// Only IO2 ($9F40-$9F5F, the YM2151) inserts wait states. IO3-IO7
+	// ($9F60-$9FFF) run at full speed, as the rest of the I/O page does.
 	if (address >= 0x9f00 && address < 0x9f10) {
 		if (!debugOn) via1_catch_up(cpu_access_offset());
 		return via1_read(address & 0xf, debugOn);
@@ -362,6 +427,9 @@ io_read(uint16_t address, bool debugOn)
 		if (!debugOn && !headless) {
 			video_catch_up(cpu_access_offset());
 			audio_catch_up(cpu_access_offset());
+		}
+		if (!debugOn && ((address & 0x1f) == 3 || (address & 0x1f) == 4)) {
+			return vera_data_port_read(address);
 		}
 		return video_read(address & 0x1f, debugOn);
 	} else if (address >= 0x9f40 && address < 0x9f60) {
@@ -379,7 +447,8 @@ io_read(uint16_t address, bool debugOn)
 			}
 			return YM_read_status();
 		}
-		return 0x9f; // open bus read
+		// The even addresses read $FF, not the bus (hwtest HW6 record $61).
+		return 0xff;
 	} else if (address >= 0x9fb0 && address < 0x9fc0) {
 		// emulator state
 		return emu_read(address & 0xf, debugOn);
@@ -388,7 +457,7 @@ io_read(uint16_t address, bool debugOn)
 		return midi_serial_read(address & 0xf, debugOn);
 	} else {
 		// future expansion
-		return 0x9f; // open bus read
+		return debugOn && regs.is65c816 ? 0 : bus_value;
 	}
 }
 
@@ -423,7 +492,7 @@ real_read6502(uint16_t address, uint8_t bank, bool debugOn, int16_t x16Bank)
 		if (ramBank < num_ram_banks) {
 			return BRAM[(ramBank << 13) + address - 0xa000];
 		} else {
-			return (address >> 8) & 0xff; // open bus read
+			return open_bank_read(address, debugOn);
 		}
 	} else { // banked ROM
 		int romBank = x16Bank >= 0 ? (uint8_t)x16Bank : rom_bank;
@@ -431,7 +500,7 @@ real_read6502(uint16_t address, uint8_t bank, bool debugOn, int16_t x16Bank)
 			return ROM[(romBank << 14) + address - 0xc000];
 		} else {
 			if (!CART) {
-				return (address >> 8) & 0xff; // open bus read
+				return open_bank_read(address, debugOn);
 			}
 			return cartridge_read(address, romBank);
 		}
@@ -442,6 +511,7 @@ void
 write6502(uint16_t address, uint8_t bank, uint8_t value)
 {
 	real_write6502(address, bank, value, false);
+	bus_value = value;
 	cpu_bus_index++;
 }
 
@@ -523,10 +593,6 @@ real_write6502(uint16_t address, uint8_t bank, uint8_t value, bool debugOn)
 				io_write_tap(address, value);
 			}
 		}
-		if (!debugOn && address >= 0x9fa0) {
-			// slow IO5-7 range
-			clockticks6502 += 3;
-		}
 		if (address >= 0x9f00 && address < 0x9f10) {
 			if (!debugOn) via1_catch_up(cpu_access_offset());
 			via1_write(address & 0xf, value);
@@ -551,9 +617,11 @@ real_write6502(uint16_t address, uint8_t bank, uint8_t value, bool debugOn)
 				clockticks6502 += 3;
 			}
 			// Both ports are partially decoded. audio_render() brings the
-			// chip up to now, so the write lands at its own cycle.
+			// chip up to now, so the write lands at its own cycle: one
+			// before the access ends (hwtest HW12 record $D9, the end of
+			// busy; HW11 record $D4, its start).
 			const uint8_t port = address & 0x01;
-			if (!debugOn && !headless) audio_catch_up(cpu_access_offset());
+			if (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);
 			audio_render();
 			if (port == 0) {
 				addr_ym = value;
@@ -843,14 +911,15 @@ emu_read(uint8_t reg, bool debugOn)
 // ─── Save states ─────────────────────────────────────────────────────────────
 //
 // RAM (low RAM plus, on the 65C816 machine, its extra banks), every banked-RAM
-// bank, both bank selects, the latched YM2151 register address, and the
-// emulator's cycle-counter registers at $9FB8. ROM is not saved: it is part of
+// bank, both bank selects, the latched YM2151 register address, the
+// emulator's cycle-counter registers at $9FB8 and (from chunk version 2) the
+// last value on the data bus. ROM is not saved: it is part of
 // the machine's configuration, which a state is checked against.
 
 void
 memory_state_save(ss_writer *w)
 {
-	ss_begin(w, "MEM ", 1);
+	ss_begin(w, "MEM ", 2);
 	ss_put_u8(w, ram_bank);
 	ss_put_u8(w, rom_bank);
 	ss_put_u8(w, addr_ym);
@@ -858,13 +927,14 @@ memory_state_save(ss_writer *w)
 	ss_put_u32(w, clock_snap);
 	ss_put(w, RAM, RAM_SIZE);
 	ss_put(w, BRAM, BRAM_SIZE);
+	ss_put_u8(w, bus_value);
 	ss_end(w);
 }
 
 void
 memory_state_load(ss_reader *r)
 {
-	ss_open(r, "MEM ");
+	const int version = ss_open(r, "MEM ");
 	ram_bank   = ss_get_u8(r);
 	rom_bank   = ss_get_u8(r);
 	addr_ym    = ss_get_u8(r);
@@ -872,5 +942,6 @@ memory_state_load(ss_reader *r)
 	clock_snap = ss_get_u32(r);
 	ss_get(r, RAM, RAM_SIZE);
 	ss_get(r, BRAM, BRAM_SIZE);
+	bus_value  = version >= 2 ? ss_get_u8(r) : 0x9f;
 	ss_close(r);
 }
