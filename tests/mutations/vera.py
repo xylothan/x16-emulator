@@ -717,8 +717,8 @@ MUTATIONS = [
         "name": "VERA port clocks carry into the next line",
         "file": "src/video.c",
         # vram_if.v:124-138
-        "find": "\tsprite_log_n   = 0;\n\tport_bus_clear();\n}",
-        "into": "\tsprite_log_n   = 0;\n}",
+        "find": "\tvram_log_n     = 0;\n\tport_bus_clear();\n}",
+        "into": "\tvram_log_n     = 0;\n}",
         "count": 1,
         "caught_by": ["vera_accuracy", "vera_port_bus"],
     },
@@ -744,8 +744,8 @@ MUTATIONS = [
         "name": "VERA layers render untimed under port accesses",
         "file": "src/video.c",
         # vram_if.v:124-138
-        "find": "(layers_written || layer_bus_cpu_late() || layer_fsm_unfinished(&layer_fsm[0]) ||",
-        "into": "(layers_written || (false && layer_bus_cpu_late()) || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "find": "(layers_written || layer_bus_late() || vram_log_matters(dc_video) || layer_fsm_unfinished(&layer_fsm[0]) ||",
+        "into": "(layers_written || (false && layer_bus_late()) || vram_log_matters(dc_video) || layer_fsm_unfinished(&layer_fsm[0]) ||",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },
@@ -764,6 +764,60 @@ MUTATIONS = [
         # addr_data.v:886-891
         "find": "note_port_bus(0, 1);\n\t\t\t\tuint8_t mask",
         "into": "note_port_bus(0, 2);\n\t\t\t\tuint8_t mask",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA layers late on their own render untimed",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "layer_bus_settle >= VGA_SCAN_WIDTH - 1 || layer_stale",
+        "into": "layer_stale",
+        "count": 1,
+        "caught_by": ["vera_accuracy", "vera_port_bus"],
+    },
+    {
+        "name": "VERA layers ignore mid-line VRAM writes",
+        "file": "src/video.c",
+        # vram_if.v:124-146
+        "find": "layer_bus_late() || vram_log_matters(dc_video) ||",
+        "into": "layer_bus_late() ||",
+        "count": 1,
+        "caught_by": ["vera_accuracy"],
+    },
+    {
+        "name": "VERA mid-line VRAM writes land a clock early",
+        "file": "src/video.c",
+        # vram_if.v:124-146; the CPU holds the bus on that clock, so no picture shows it
+        "find": "vram_log[k].dot >= c)",
+        "into": "vram_log[k].dot > c)",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA debugger writes are logged as the CPU's",
+        "file": "src/video.c",
+        # addr_data.v:658-690
+        "find": "debug_port_write || vram_log_n == VRAM_LOG_MAX",
+        "into": "vram_log_n == VRAM_LOG_MAX",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA port clocks before render_start are dropped",
+        "file": "src/video.c",
+        # vram_if.v:124-138
+        "find": "\t\tif (c < VGA_SCAN_WIDTH) {\n\t\t\tport_bus[c]",
+        "into": "\t\tif (c >= 0 && c < VGA_SCAN_WIDTH) {\n\t\t\tport_bus[c]",
+        "count": 1,
+        "caught_by": ["vera_port_bus"],
+    },
+    {
+        "name": "VERA clock drift runs backwards",
+        "file": "src/video.c",
+        # hwtest HW0C
+        "find": "return width * clock_drift_ppm * 1e-6f;",
+        "into": "return -width * clock_drift_ppm * 1e-6f;",
         "count": 1,
         "caught_by": ["vera_port_bus"],
     },

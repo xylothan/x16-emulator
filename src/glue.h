@@ -102,6 +102,7 @@ extern bool testbench;
 extern bool has_via2;
 extern uint32_t host_sample_rate;
 extern bool enable_midline;
+extern float clock_drift_ppm; // CPU against VERA
 
 extern bool has_midi_card;
 extern uint16_t midi_card_addr;

@@ -18,6 +18,7 @@
 #include <limits.h>
 #ifdef __MINGW32__
 #include <ctype.h>
+#include <math.h>
 #endif
 #include "cpu/fake6502.h"
 #include "timing.h"
@@ -221,6 +222,7 @@ bool hidden_windows = false;
 bool fullscreen = false;
 bool testbench = false;
 bool enable_midline = false;
+float clock_drift_ppm = 0;
 bool ym2151_irq_support = true;
 char *cartridge_path = NULL;
 
@@ -937,6 +939,10 @@ usage()
 	printf("-hw-exact\n");
 	printf("\tEverything as on hardware that costs host CPU and is off by default:\n");
 	printf("\tfor now -midline-effects.\n");
+	printf("-clock-drift <ppm>\n");
+	printf("\tRun the CPU this many parts per million fast against VERA, whose\n");
+	printf("\tclock is a separate oscillator on hardware: about 8 on the board\n");
+	printf("\tmeasured. The default, 0, meets every frame at the same CPU cycle.\n");
 	printf("-disable-ym2151-irq\n");
 	printf("\tDisconnect the YM2151 IRQ from the emulated CPU, which hardware does\n");
 	printf("\tnot. Less host CPU: the YM2151 is otherwise rendered every instruction.\n");
@@ -1961,6 +1967,18 @@ main(int argc, char **argv)
 			argc--;
 			argv++;
 			enable_midline = true;
+		} else if (!strcmp(argv[0], "-clock-drift")){
+			argc--;
+			argv++;
+			char *end = NULL;
+			if (argc) {
+				clock_drift_ppm = strtof(argv[0], &end);
+			}
+			if (!argc || end == argv[0] || *end || !(fabsf(clock_drift_ppm) <= 1000)) {
+				usage();
+			}
+			argc--;
+			argv++;
 		} else if (!strcmp(argv[0], "-disable-ym2151-irq")){
 			argc--;
 			argv++;

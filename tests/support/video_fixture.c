@@ -27,6 +27,7 @@ bool     warp_mode;
 bool     hidden_windows;
 bool     testbench;
 bool     enable_midline;
+float    clock_drift_ppm;
 bool     grab_mouse;
 bool     is_gen2;
 bool     debugger_enabled;

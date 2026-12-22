@@ -90,7 +90,7 @@ MUTATIONS = [
         # No oracle says what an uninstalled bank returns; the test records
         # this emulator's answer as characterization. The mutation is here so
         # that record cannot quietly stop describing anything.
-        "find": "\t\t\treturn (address >> 8) & 0xff; // open bus read\n\t\t}\n\t} else { // banked ROM",
+        "find": "\t\t\treturn open_bank_read(address, debugOn);\n\t\t}\n\t} else { // banked ROM",
         "into": "\t\t\treturn 0;\n\t\t}\n\t} else { // banked ROM",
         "count": 1,
         "caught_by": ["memory_banking"],

@@ -239,6 +239,10 @@ port_sprites_addr.vec
 port_sprites_write_layer.vec
 port_sprites_write_layer1.vec
 port_layers_dense.vec
+layers_1bpp_under_8bpp.vec
+port_layer_late.vec
+mid_map_data.vec
+mid_bitmap_data.vec
 bus_timed_collision.vec
 audio_mix.vec
 audio_pcm_flags.vec
