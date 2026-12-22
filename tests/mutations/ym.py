@@ -72,7 +72,7 @@ MUTATIONS = [
         "find": "a_inc = test_timers || (a_load && cycle == 0);",
         "into": "a_inc = test_timers || (a_load && (cycle & 15) == 0);",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 timer B prescaler divides by 8",
@@ -96,7 +96,7 @@ MUTATIONS = [
         "find": "a_flag = !a_reset && (a_flag || (a_irqen && a_of));",
         "into": "a_flag = !a_reset && (a_flag || a_of);",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 RESET leaves timer B's flag",
@@ -572,7 +572,7 @@ MUTATIONS = [
         "find": "case 0x01: test_timers = v & 0x04; break;",
         "into": "case 0x01: break;",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 test register: bit 2 leaves timer A alone",
@@ -581,7 +581,7 @@ MUTATIONS = [
         "find": "a_inc = test_timers || (a_load && cycle == 0);",
         "into": "a_inc = a_load && cycle == 0;",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 test register: bit 2 leaves timer B alone",
@@ -590,7 +590,7 @@ MUTATIONS = [
         "find": "b_inc = test_timers || (b_load_reg && b_sub_of);",
         "into": "b_inc = b_load_reg && b_sub_of;",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 a channel left out drops what it held",
@@ -725,7 +725,7 @@ MUTATIONS = [
         "find": "if (bitfield(chanmask, chnum) && m_channel[chnum]->key_pending())",
         "into": "if (false && m_channel[chnum]->key_pending())",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 CSM key-on reaches the engine a sample late",
@@ -734,7 +734,7 @@ MUTATIONS = [
         "find": "queue(0, CSM_FIRST, 0, LATE_CSM);",
         "into": "queue(1, CSM_FIRST, 0, LATE_CSM);",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 CSM key-on: slots 0-4 take it with the rest",
@@ -743,7 +743,7 @@ MUTATIONS = [
         "find": "queue(1, CSM_LATER, 0, LATE_CSM);",
         "into": "queue(0, CSM_LATER, 0, LATE_CSM);",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 CSM key-on: slots 0-1 take it early",
@@ -752,7 +752,7 @@ MUTATIONS = [
         "find": "const bool later = ch <= 4;",
         "into": "const bool later = ch >= 2 && ch <= 4;",
         "count": 1,
-        "caught_by": ["ym_accuracy"],
+        "caught_by": ["ym_oracle"],
     },
     {
         "name": "YM2151 envelope: high rates double on the table's cycles",

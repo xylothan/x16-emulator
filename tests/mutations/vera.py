@@ -781,7 +781,7 @@ MUTATIONS = [
         "file": "src/video.c",
         # vram_if.v:124-146
         "find": "layer_bus_late() || vram_log_matters(dc_video) ||",
-        "into": "layer_bus_late() ||",
+        "into": "layer_bus_late() || (false && vram_log_matters(dc_video)) ||",
         "count": 1,
         "caught_by": ["vera_accuracy"],
     },

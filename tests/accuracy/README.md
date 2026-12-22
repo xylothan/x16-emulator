@@ -85,7 +85,8 @@ one that matches fails the run. Nuked-OPM latches timer A's LOAD bit at cycle
 1; on an X16 (hwtest HW6 records `$62`, `$64`, `$65`) timer A's first
 overflow after LOAD comes one sample sooner at every NA, with periods and
 timer B as Nuked-OPM gives them, so the emulator takes LOAD as written. Every
-vector that times timer A from a LOAD or a stop is listed.
+vector that times timer A from a LOAD or a stop is listed. `ym_oracle` builds
+the emulator with the oracle's latch, and there every one of them must match.
 
 ## VIA
 
