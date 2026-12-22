@@ -852,8 +852,44 @@ MUTATIONS = [
         "name": "VERA's IRQ line is sampled at the step's end",
         "file": "src/video.c",
         # hwtest HW5 records $80 and $81.
-        "find": "\t\tvideo_catch_up(clocks - 2);\n\t\tline = video_get_irq_out();",
-        "into": "\t\tvideo_catch_up(clocks);\n\t\tline = video_get_irq_out();",
+        "find": "\t\tvideo_catch_up(clocks - 2);\n\t\tline = video_get_irq_out() || clocks - 2 < irq_hold;",
+        "into": "\t\tvideo_catch_up(clocks);\n\t\tline = video_get_irq_out() || clocks - 2 < irq_hold;",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line as the write lands",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "|| clocks - 2 < irq_hold;",
+        "into": ";",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line a cycle early",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "#define IRQ_RELEASE_CYCLES 3",
+        "into": "#define IRQ_RELEASE_CYCLES 2",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "VERA releases the IRQ line a cycle late",
+        "file": "src/video.c",
+        # hwtest HW13 record $DB.
+        "find": "#define IRQ_RELEASE_CYCLES 3",
+        "into": "#define IRQ_RELEASE_CYCLES 4",
+        "count": 1,
+        "caught_by": ["vera_irq"],
+    },
+    {
+        "name": "a debugger's write holds the IRQ line",
+        "file": "src/video.c",
+        # x16/writeMemory
+        "find": "was_out && !debug_port_write && ",
+        "into": "was_out && ",
         "count": 1,
         "caught_by": ["vera_irq"],
     },

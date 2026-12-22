@@ -617,9 +617,11 @@ real_write6502(uint16_t address, uint8_t bank, uint8_t value, bool debugOn)
 				clockticks6502 += 3;
 			}
 			// Both ports are partially decoded. audio_render() brings the
-			// chip up to now, so the write lands at its own cycle.
+			// chip up to now, so the write lands at its own cycle: one
+			// before the access ends (hwtest HW12 record $D9, the end of
+			// busy; HW11 record $D4, its start).
 			const uint8_t port = address & 0x01;
-			if (!debugOn && !headless) audio_catch_up(cpu_access_offset());
+			if (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);
 			audio_render();
 			if (port == 0) {
 				addr_ym = value;

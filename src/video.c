@@ -351,6 +351,13 @@ static unsigned step_consumed;
 static bool step_consumed_frame;
 static bool irq_pen;    // the IRQ output two cycles before the last step's end
 
+// CPU cycles, from the step's start, that the IRQ line stays asserted after a
+// write released it. A write acts once its strobe has ended and passed the
+// synchroniser (top.v:258-266), about 1.5 CPU cycles later: a WAI straight
+// after the store still finds the line asserted (hwtest HW13 record $DB).
+#define IRQ_RELEASE_CYCLES 3
+static uint8_t irq_hold;
+
 // CPU cycles elapsed, accumulated from the counts video_step() is handed. Kept
 // here rather than read from clockticks6502 so that video.c does not pull the
 // CPU in: the eight test targets that link this file supply a host fixture, not
@@ -425,6 +432,7 @@ video_reset()
 	step_consumed = 0;
 	step_consumed_frame = false;
 	irq_pen = false;
+	irq_hold = 0;
 
 	// init I/O registers
 	memset(io_addr, 0, sizeof(io_addr));
@@ -2260,6 +2268,15 @@ video_set_debug_write(bool on)
 	debug_port_write = on;
 }
 
+// After a write to IEN or ISR; was_out is the line before it.
+static void
+irq_released_by_write(bool was_out)
+{
+	if (was_out && !debug_port_write && !video_get_irq_out()) {
+		irq_hold = (uint8_t)(step_consumed + IRQ_RELEASE_CYCLES);
+	}
+}
+
 // One byte through the data port. Wrapped rather than called inline because
 // the enabled test has to happen BEFORE sprite_trace_current_line() runs: C
 // evaluates arguments before the callee can decline them, and that helper is a
@@ -3340,12 +3357,13 @@ video_irq_line(unsigned clocks)
 	bool line;
 	if (clocks >= 2) {
 		video_catch_up(clocks - 2);
-		line = video_get_irq_out();
+		line = video_get_irq_out() || clocks - 2 < irq_hold;
 		video_catch_up(clocks - 1);
 	} else {
 		line = irq_pen;
 	}
 	irq_pen = video_get_irq_out();
+	irq_hold = (uint8_t)(irq_hold > clocks ? irq_hold - clocks : 0);
 	return line;
 }
 
@@ -3673,7 +3691,7 @@ enum {
 	VERA_V6_ONLY = 2 * 2 + 6 + 1,
 	VERA_V5_PAD  = VERA_V4_ONLY - VERA_V5_ONLY,
 	VERA_V6_PAD  = VERA_V5_PAD - VERA_V6_ONLY,
-	VERA_V7_PAD  = VERA_V6_PAD - 1,
+	VERA_V7_PAD  = VERA_V6_PAD - 2,
 };
 _Static_assert(VERA_V6_PAD > 0, "the version 6 VERA chunk outgrew version 4's");
 _Static_assert(sizeof(sprite_edge_mask) == 2 * 2, "VERA_V6_ONLY no longer counts the version 6 fields");
@@ -3829,10 +3847,12 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 			SS_BLOCK(comp_vstarted);
 			if (w || version >= 7) {
 				SS_BLOCK(irq_pen);
+				SS_BLOCK(irq_hold); // zero in states saved before it
 				uint8_t pad[VERA_V7_PAD] = { 0 };
 				SS_BLOCK(pad);
 			} else {
 				irq_pen = (isr & ien) != 0;
+				irq_hold = 0;
 				uint8_t pad[VERA_V6_PAD] = { 0 };
 				SS_BLOCK(pad);
 			}
@@ -3851,6 +3871,7 @@ video_state_io(ss_writer *w, ss_reader *r, int version)
 		}
 	} else {
 		irq_pen = (isr & ien) != 0;
+		irq_hold = 0;
 		memcpy(fetch_reg_layer, reg_layer, sizeof(fetch_reg_layer));
 		memcpy(fetch_layer_properties, layer_properties, sizeof(fetch_layer_properties));
 		fetch_reg_comp[0] = reg_composer[0];
@@ -5728,14 +5749,20 @@ static void video_write_inner(uint8_t reg, uint8_t value) {
 			io_dcsel = (value >> 1) & 0x3f;
 			io_addrsel = value & 1;
 			break;
-		case 0x06:
+		case 0x06: {
+			const bool was_out = video_get_irq_out();
 			irq_line = (irq_line & 0xFF) | ((value >> 7) << 8);
 			ien = value & 0xF;
+			irq_released_by_write(was_out);
 			break;
-		case 0x07:
+		}
+		case 0x07: {
 			// top.v:439-444: a write clears only the three latched bits.
+			const bool was_out = video_get_irq_out();
 			isr &= ~(value & 0x07);
+			irq_released_by_write(was_out);
 			break;
+		}
 		case 0x08:
 			irq_line = (irq_line & 0x100) | value;
 			break;

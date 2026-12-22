@@ -143,8 +143,17 @@ MUTATIONS = [
     {
         "name": "a YM write is not brought up to its cycle",
         "file": "src/memory.c",
-        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\taudio_render();",
+        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\taudio_render();",
         "into": "\t\t\taudio_render();",
+        "count": 1,
+        "caught_by": ["cpu_access_cycles"],
+    },
+    {
+        "name": "a YM write lands as its access ends",
+        "file": "src/memory.c",
+        # hwtest HW12 record $D9.
+        "find": "audio_catch_up(cpu_access_offset() - 1);",
+        "into": "audio_catch_up(cpu_access_offset());",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
@@ -183,8 +192,8 @@ MUTATIONS = [
     {
         "name": "a YM write is caught up after it lands",
         "file": "src/memory.c",
-        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tif (YM_write(port, value)) {",
-        "into": "\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tconst bool ym_lost = YM_write(port, value);\n\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset());\n\t\t\tif (ym_lost) {",
+        "find": "\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tif (YM_write(port, value)) {",
+        "into": "\t\t\taudio_render();\n\t\t\tif (port == 0) {\n\t\t\t\taddr_ym = value;\n\t\t\t}\n\t\t\tconst bool ym_lost = YM_write(port, value);\n\t\t\tif (!debugOn && !headless) audio_catch_up(cpu_access_offset() - 1);\n\t\t\tif (ym_lost) {",
         "count": 1,
         "caught_by": ["cpu_access_cycles"],
     },
