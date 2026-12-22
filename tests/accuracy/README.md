@@ -80,13 +80,12 @@ python tools/gen_ym2151.py tb_opm ym2151/nuked-opm --commit <sha>
 
 Run with `ym_accuracy ym2151/nuked-opm`.
 
-`HARDWARE_DIFFERS` lists vectors an X16 contradicts. They report `DIVERGE`, and
-one that matches fails the run. Nuked-OPM latches timer A's LOAD bit at cycle
-1; on an X16 (hwtest HW6 records `$62`, `$64`, `$65`) timer A's first
-overflow after LOAD comes one sample sooner at every NA, with periods and
-timer B as Nuked-OPM gives them, so the emulator takes LOAD as written. Every
-vector that times timer A from a LOAD or a stop is listed. `ym_oracle` builds
-the emulator with the oracle's latch, and there every one of them must match.
+Nuked-OPM latches timer A's LOAD bit at cycle 1. On an X16 (hwtest HW6 records
+`$62`, `$64`, `$65`) timer A's first overflow after LOAD comes one sample sooner
+at every NA, with periods and timer B as Nuked-OPM gives them. `tb_opm.c`
+therefore has the chip take LOAD as written; `opm.c` itself is unchanged. The
+vectors this alters are marked `+x16-timer-a-load` after the commit. `tb_opm
+stock` replays a script on Nuked-OPM as published.
 
 ## VIA
 

@@ -282,12 +282,7 @@ main(int argc, char **argv)
 	}
 	YM_Create(3579545);
 	YM_init(3579545 / 64, 60);
-#ifdef YM_ORACLE_LOAD
-	const bool oracle = true;
-#else
-	const bool oracle = false;
-#endif
-	int files = 0, failed = oracle ? 0 : timer_a_start_check();
+	int files = 0, failed = timer_a_start_check();
 	while (fscanf(m, "%255s", name) == 1) {
 		files++;
 		dense = true;
@@ -297,35 +292,6 @@ main(int argc, char **argv)
 		failed += bad;
 	}
 	fclose(m);
-
-	// HARDWARE_DIFFERS: where an X16 contradicts the oracle (README). A match
-	// means the entry is stale, unless this build latches LOAD as the oracle
-	// does: then it must match.
-	int differs = 0, stale = 0;
-	snprintf(path, sizeof path, "%s/HARDWARE_DIFFERS", dir);
-	m = fopen(path, "r");
-	if (m) {
-		while (fscanf(m, "%255s", name) == 1) {
-			differs++;
-			dense = true;
-			int bad = run_file(dir, name);
-			dense = false;
-			bad |= run_file(dir, name);
-			if (oracle) {
-				failed += bad;
-			} else if (bad) {
-				printf("DIVERGE %s\n", name);
-			} else {
-				printf("FAIL %s: listed in HARDWARE_DIFFERS but matches\n", name);
-				stale++;
-			}
-		}
-		fclose(m);
-	}
-	printf("ym accuracy: %d files, %d failed, %d differ on hardware\n", files, failed, differs);
-	if (oracle && differs == 0) {
-		printf("%s: nothing listed\n", path);
-		return 1;
-	}
-	return failed != 0 || stale != 0;
+	printf("ym accuracy: %d files, %d failed\n", files, failed);
+	return failed != 0;
 }

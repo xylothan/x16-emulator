@@ -202,11 +202,7 @@ struct opm_bus {
 
 		// Timer A takes LOAD as written, as timer B does, where Nuked-OPM
 		// latches it at cycle 1: the first count comes one sample sooner
-		// (hwtest HW6 records $62, $64 and $65, every NA). The ym_oracle test
-		// builds with Nuked-OPM's latch.
-#ifdef YM_ORACLE_LOAD
-		if (cycle == 1)
-#endif
+		// (hwtest HW6 records $62, $64 and $65, every NA).
 		a_load = a_load_reg;
 		a_inc = test_timers || (a_load && cycle == 0);
 		a_do_load = a_of || (a_load && a_temp);
