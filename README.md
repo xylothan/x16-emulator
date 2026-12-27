@@ -134,6 +134,8 @@ Binary releases for macOS, Windows and Linux are available on the [X16Emu ADD re
 The official builds, which have upstream's keyboard-driven debugger but none of ADD's tooling, are
 [over here][upstream-releases].
 
+The macOS package, `x16emu_macos_m1`, is for Apple silicon only. There is no Intel (x86_64) build.
+
 ### Which Windows download?
 
 Windows ships in three flavours. Unless you have a reason to pick otherwise, take `x16emu_win64`.

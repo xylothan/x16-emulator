@@ -29,7 +29,7 @@ env:
 # The platform jobs are grouped by operating system rather than listed one per
 # architecture: windows, windows-legacy, linux, macos and wasm. Each group is a
 # matrix, so the run summary collapses to five boxes instead of a wall of
-# fourteen, and the legs of a group share one copy of their steps.
+# twelve, and the legs of a group share one copy of their steps.
 jobs:
   # Everything this workflow produces is stamped with a single build
   # identifier, worked out once here so no two artifacts in a run can disagree.
@@ -720,9 +720,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intel has no free -latest label.
-          - { arch: x86_64, runner: macos-15-intel, package: x16emu_macos_intel }
-          - { arch: arm64,  runner: macos-latest,   package: x16emu_macos_m1 }
+          # Apple silicon only: GitHub is retiring its Intel macOS runners.
+          - { arch: arm64, runner: macos-latest, package: x16emu_macos_m1 }
     steps:
       - uses: actions/checkout@v7
       - name: Install Dependencies
