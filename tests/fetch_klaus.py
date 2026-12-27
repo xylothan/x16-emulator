@@ -11,8 +11,9 @@ they are not fetched here.
 """
 
 import sys
-import urllib.request
 from pathlib import Path
+
+from fetch_retry import download
 
 DEST = Path(__file__).resolve().parent / "klaus"
 BASE = ("https://raw.githubusercontent.com/Klaus2m5/"
@@ -38,8 +39,7 @@ def get(name, path, expect_size=None):
         return True
     print(f"  get  {name}")
     try:
-        with urllib.request.urlopen(f"{BASE}/{name}", timeout=180) as r:
-            data = r.read()
+        data = download(f"{BASE}/{name}")
     except Exception as exc:
         print(f"  FAIL {name}: {exc}")
         return False
