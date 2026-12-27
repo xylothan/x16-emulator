@@ -9,8 +9,9 @@ moves.
 """
 
 import sys
-import urllib.request
 from pathlib import Path
+
+from fetch_retry import download
 
 DEST = Path(__file__).resolve().parent / "vera-rtl"
 RAW = "https://raw.githubusercontent.com/X16Community/vera-module"
@@ -51,8 +52,7 @@ def get(url, path):
         return True
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with urllib.request.urlopen(url) as r:
-            data = r.read()
+        data = download(url)
     except Exception as e:
         print(f"  FAILED {path.name}: {e}", file=sys.stderr)
         return False
